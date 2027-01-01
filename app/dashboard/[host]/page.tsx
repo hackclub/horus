@@ -1,9 +1,7 @@
 import { headers } from "next/headers";
-import { Suspense } from "react";
-import { GetNephthysHostnameFromSlug } from "@/app/actions/instance";
+import { cache, Suspense } from "react";
 import {
   fetchNephthysStats,
-  fetchNephthysTickets,
   fetchNephthysTicketsTTR,
 } from "@/app/actions/nephthys";
 import ErrorFallback from "@/app/error-boundary";
@@ -27,7 +25,32 @@ import { auth } from "@/lib/auth";
 import { isErrorResponse, unwrap } from "@/lib/errors";
 import { hasAiKey } from "@/lib/user-keys";
 import { getInstanceBySlug, loadViewerTickets } from "@/lib/viewer";
-import type { Ticket as TicketType } from "@/types/nephthys";
+import type {
+  CachetEnrichedStats,
+  TicketTTR,
+  Ticket as TicketType,
+} from "@/types/nephthys";
+
+// Header, queue and stats all need the instance, and the first two the
+// viewer's tickets. cache() makes each of these run once per request instead
+// of once per section (Next doesn't dedupe fetches that carry a signal).
+const instanceFor = cache(getInstanceBySlug);
+
+const viewerDataFor = cache(async (slug: string) => {
+  const instance = await instanceFor(slug);
+  if (!instance)
+    throw new Error(
+      `Couldn't find organization, nephthys hostname or instance (${slug}) by slug`,
+    );
+  const session = await auth.api.getSession({ headers: await headers() });
+  const [ticketsResult, aiEnabled] = await Promise.all([
+    loadViewerTickets(instance, session?.user?.id, {
+      status: "OPEN,IN_PROGRESS",
+    }),
+    session ? hasAiKey(session.user.id) : false,
+  ]);
+  return { instance, session, ticketsResult, aiEnabled };
+});
 
 export default async function Dashboard({
   params,
@@ -82,12 +105,8 @@ async function StatsPageDescription({
   params: Promise<{ host: string }>;
 }) {
   const { host: selectedHost } = await params;
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-
-  const nephthysHost = await GetNephthysHostnameFromSlug(selectedHost);
-  if ("error" in nephthysHost || !nephthysHost) {
+  const { session, ticketsResult } = await viewerDataFor(selectedHost);
+  if (isErrorResponse(ticketsResult)) {
     return (
       <PageDescriptionAuth
         signedOutText="Sign in to see claimed tickets and more!"
@@ -97,27 +116,18 @@ async function StatsPageDescription({
   }
 
   const nephthysStats = { assigned: 0, unclaimed: 0, inProgress: 0 };
-
-  const res = await fetchNephthysTickets(nephthysHost.host, {
-    status: "OPEN,IN_PROGRESS",
-  });
-
-  if (!isErrorResponse(res)) {
-    res.forEach((element) => {
-      if (
-        element.assigned_to &&
-        element.assigned_to.slack_id === session?.user?.slack_id
-      )
-        nephthysStats.assigned++;
-      else if (!element.assigned_to) nephthysStats.unclaimed++;
-      else if (element.status === "IN_PROGRESS") nephthysStats.inProgress++;
-    });
+  const slackId = session?.user?.slack_id;
+  for (const ticket of ticketsResult.tickets) {
+    if (!ticket.assigned_to) nephthysStats.unclaimed++;
+    else if (slackId && ticket.assigned_to.slack_id === slackId)
+      nephthysStats.assigned++;
+    else if (ticket.status === "IN_PROGRESS") nephthysStats.inProgress++;
   }
 
   return (
     <PageDescriptionAuth
       signedOutText="Sign in to see claimed tickets and more!"
-      signedInText={`${nephthysStats.assigned} assigned to you · ${nephthysStats.unclaimed}  unclaimed in the queue · ${nephthysStats.inProgress} in progress.`}
+      signedInText={`${nephthysStats.assigned} assigned to you · ${nephthysStats.unclaimed} unclaimed in the queue · ${nephthysStats.inProgress} in progress.`}
     />
   );
 }
@@ -128,40 +138,17 @@ async function TicketsSection({
   params: Promise<{ host: string }>;
 }) {
   const { host: selectedHost } = await params;
-  const instance = await getInstanceBySlug(selectedHost);
-  if (!instance)
-    throw new Error(
-      `Couldn't find organization, nephthys hostname or instance (${selectedHost}) by slug`,
-    );
-
+  const { instance, session, ticketsResult, aiEnabled } =
+    await viewerDataFor(selectedHost);
   const { host: hostname, slackChannel } = instance;
-
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
 
   // For members, with the instance's Nephthys key this includes message
   // text, fetched uncached and only ever rendered for them.
-  const [ticketsResult, aiEnabled] = await Promise.all([
-    loadViewerTickets(instance, session?.user?.id, {
-      status: "OPEN,IN_PROGRESS",
-    }),
-    session ? hasAiKey(session.user.id) : false,
-  ]);
-
   const { tickets, access, canManageKey } = unwrap(
     ticketsResult,
     `tickets for ${hostname}`,
   );
-
-  const userStats = { assigned: 0, unclaimed: 0, inProgress: 0 };
   const slackId = session?.user?.slack_id;
-
-  for (const ticket of tickets) {
-    if (ticket.assigned_to?.slack_id === slackId) userStats.assigned++;
-    else if (!ticket.assigned_to) userStats.unclaimed++;
-    else if (ticket.status === "IN_PROGRESS") userStats.inProgress++;
-  }
 
   const lowTraffic =
     session?.preferences?.lowTrafficHosts?.includes(selectedHost) ?? false;
@@ -255,22 +242,31 @@ function TicketsSectionFallback() {
 
 async function StatsSection({ params }: { params: Promise<{ host: string }> }) {
   const { host: selectedHost } = await params;
-  const nepthysData = unwrap(
-    await GetNephthysHostnameFromSlug(selectedHost),
-    `nephthys host for ${selectedHost}`,
-  );
+  const instance = await instanceFor(selectedHost);
+  if (!instance) return <StatsWidgets />;
 
-  const [ticketsTTRResult, statsResult] = await Promise.all([
-    fetchNephthysTicketsTTR(nepthysData.host),
-    fetchNephthysStats(nepthysData.host),
+  const [ticketsTTR, stats] = await Promise.all([
+    fetchNephthysTicketsTTR(instance.host),
+    fetchNephthysStats(instance.host),
   ]);
 
-  const ticketsTTR = unwrap(
-    ticketsTTRResult,
-    `ticket TTR for ${nepthysData.host}`,
+  // A slow or failing stats call degrades these widgets to their empty state
+  // instead of throwing and taking the ticket queue down with it.
+  return (
+    <StatsWidgets
+      ticketsTTR={isErrorResponse(ticketsTTR) ? undefined : ticketsTTR}
+      stats={isErrorResponse(stats) ? undefined : stats}
+    />
   );
-  const stats = unwrap(statsResult, `stats for ${nepthysData.host}`);
+}
 
+function StatsWidgets({
+  ticketsTTR,
+  stats,
+}: {
+  ticketsTTR?: TicketTTR;
+  stats?: CachetEnrichedStats;
+}) {
   return (
     <>
       <TicketAgeChartWidget ticketsTTR={ticketsTTR} />

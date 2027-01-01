@@ -11,14 +11,14 @@ export async function getCachetUsers(
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) throw new Error("Unauthorized");
 
-  const users = await Promise.all(
-    ids
-      .filter((id): id is string => !!id)
-      .map(async (id) => {
-        const user = await getCachetUser(id);
-        if (!user) throw new Error(`User with ID ${id} not found`);
-        return user;
-      }),
+  // Dedupe and cap: this is a public endpoint that fans out to Cachet.
+  const unique = [...new Set(ids.filter((id): id is string => !!id))].slice(
+    0,
+    100,
+  );
+  // A missing user just drops out; one miss shouldn't empty the whole list.
+  const users = (await Promise.all(unique.map(getCachetUser))).filter(
+    (user): user is CachetUser => !!user,
   );
 
   return users;

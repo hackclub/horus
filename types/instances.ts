@@ -14,5 +14,11 @@ export type InstanceApiData = {
 
 export type RedisInstanceStats = Record<
   string, // instanceId
-  { openTickets: number; resolvedTickets: number; inProgressTickets: number }
+  {
+    openTickets: number;
+    resolvedTickets: number;
+    inProgressTickets: number;
+    /** ISO time of the last successful fetch; missing on pre-2027 entries. */
+    updatedAt?: string;
+  }
 >;

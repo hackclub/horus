@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
-import { fetchNephthysTickets } from "@/app/actions/nephthys";
 import { db } from "@/db";
 import { user_streak_data } from "@/db/schemas/auth-schema";
-import { isErrorResponse } from "@/lib/errors";
-import { daysAgoIsoDate } from "@/lib/nephthys";
+import { describeError } from "@/lib/errors";
+import { daysAgoIsoDate, fetchNephthys } from "@/lib/nephthys";
+import type { Ticket } from "@/types/nephthys";
 
 /**
   test command:
@@ -112,17 +112,18 @@ export async function POST() {
         return;
       }
 
-      const tickets = await fetchNephthysTickets(host, {
+      let tickets: Ticket[];
+      try {
         // TODO: modify nephthys to just give me what i need instead of ts bs
-        since: daysAgoIsoDate(365), // if this needs extending, lets remake nephthys bro
-        status: "closed",
-      });
-
-      if (isErrorResponse(tickets)) {
-        failures.push({
-          instance: label,
-          reason: tickets.message ?? tickets.error,
-        });
+        // if this needs extending (365 days), lets remake nephthys bro.
+        // Too big for the fetch cache, and slow, hence no-store + 30s.
+        tickets = await fetchNephthys<Ticket[]>(
+          `/api/tickets?status=closed&since=${daysAgoIsoDate(365)}`,
+          host,
+          { revalidate: 0, timeoutMs: 30_000 },
+        );
+      } catch (error) {
+        failures.push({ instance: label, reason: describeError(error) });
         return;
       }
 
@@ -152,7 +153,25 @@ export async function POST() {
     }),
   );
 
-  console.log(JSON.stringify(closedTicketsData));
+  // Streaks are rebuilt from scratch, so a run missing an instance would
+  // overwrite everyone's data without that instance's days. Keep yesterday's
+  // numbers and fail so the runner retries.
+  if (failures.length > 0) {
+    console.error(
+      `[cron/daily] ${failures.length}/${instances.length} instances failed, not saving`,
+      failures,
+    );
+    return NextResponse.json(
+      {
+        ok: false,
+        instances: instances.length,
+        succeeded,
+        failed: failures.length,
+        failures,
+      },
+      { status: 500 },
+    );
+  }
 
   // actually save the shits
   const summaries = Object.entries(closedTicketsData).map(
@@ -201,33 +220,13 @@ export async function POST() {
       });
   }
 
-  if (failures.length > 0) {
-    console.error(
-      `[cron/daily] ${failures.length}/${instances.length} instances failed`,
-      failures,
-    );
-  }
-
-  // 200 all good, 207 some instances are missing from the totals, 500 nothing
-  // got through. Never report success for a run that silently lost instances.
-  const status =
-    failures.length === 0
-      ? 200
-      : succeeded === 0 && instances.length > 0
-        ? 500
-        : 207;
-
-  return NextResponse.json(
-    {
-      ok: failures.length === 0,
-      instances: instances.length,
-      succeeded,
-      failed: failures.length,
-      ticketsCounted,
-      failures,
-    },
-    { status },
-  );
+  return NextResponse.json({
+    ok: true,
+    instances: instances.length,
+    succeeded,
+    failed: 0,
+    ticketsCounted,
+  });
 }
 
 export async function GET() {
