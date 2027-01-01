@@ -11,13 +11,27 @@ import {
 import type { ErrorResponse } from "@/types/error";
 import type { CachetEnrichedStats, Ticket, TicketTTR } from "@/types/nephthys";
 
+// The cached functions throw on failure: a returned ErrorResponse would be
+// cached and served like data, while a thrown error is never stored, so the
+// next request retries. The exported wrappers turn the throw into a value.
+
+async function cachedStats(nephthysHost: string) {
+  "use cache";
+  cacheLife("seconds");
+  return getStats(nephthysHost);
+}
+
+async function cachedTicketsTTR(nephthysHost: string) {
+  "use cache";
+  cacheLife("minutes");
+  return getTicketsTTR(nephthysHost);
+}
+
 export async function fetchNephthysStats(
   nephthysHost: string,
 ): Promise<CachetEnrichedStats | ErrorResponse> {
-  "use cache";
-  cacheLife("seconds");
   try {
-    return await getStats(nephthysHost);
+    return await cachedStats(nephthysHost);
   } catch (error) {
     return toErrorResponse(`nephthys stats (${nephthysHost})`, error);
   }
@@ -38,10 +52,8 @@ export async function fetchNephthysTickets(
 export async function fetchNephthysTicketsTTR(
   nephthysHost: string,
 ): Promise<ErrorResponse | TicketTTR> {
-  "use cache";
-  cacheLife("minutes");
   try {
-    return await getTicketsTTR(nephthysHost);
+    return await cachedTicketsTTR(nephthysHost);
   } catch (error) {
     return toErrorResponse(`nephthys ticket TTR (${nephthysHost})`, error);
   }

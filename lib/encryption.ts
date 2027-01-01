@@ -4,10 +4,10 @@ import type { ErrorResponse } from "@/types/error";
 const KEY = Buffer.from(process.env.ENCRYPTION_KEY || "", "hex"); // 32 bytes
 
 export function encrypt(plaintext: string): string | ErrorResponse {
-  if (!process.env.ENCRYPTION_KEY) {
+  if (KEY.length !== 32) {
     return {
       error: "EncryptionKeyMissing",
-      message: "Encryption key is missing",
+      message: "ENCRYPTION_KEY is missing or not 64 hex chars",
     };
   }
 
@@ -22,10 +22,10 @@ export function encrypt(plaintext: string): string | ErrorResponse {
 }
 
 export function decrypt(payload: string): string | ErrorResponse {
-  if (!process.env.ENCRYPTION_KEY) {
+  if (KEY.length !== 32) {
     return {
       error: "EncryptionKeyMissing",
-      message: "Encryption key is missing",
+      message: "ENCRYPTION_KEY is missing or not 64 hex chars",
     };
   }
 

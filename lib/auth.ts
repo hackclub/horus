@@ -124,25 +124,34 @@ function genericOAuthConfig(): Parameters<typeof genericOAuth>[0]["config"] {
         let userInfo = await authResponse.json();
         userInfo = userInfo.identity || userInfo;
 
-        const cachetResponse = await fetch(
-          `${CACHET_HOST}/users/${userInfo.slack_id}`,
-        );
-
-        if (!cachetResponse.ok) {
-          console.error(
-            "Failed to fetch Cachet user info:",
-            cachetResponse.statusText,
+        // Cachet only supplies the display name and avatar, so login must not
+        // depend on it being up.
+        let cachetData: { displayName?: string; imageUrl?: string } = {};
+        try {
+          const cachetResponse = await fetch(
+            `${CACHET_HOST}/users/${userInfo.slack_id}`,
+            { signal: AbortSignal.timeout(5000) },
           );
-          return null;
+          if (cachetResponse.ok) {
+            cachetData = await cachetResponse.json();
+          } else {
+            console.error(
+              "Failed to fetch Cachet user info:",
+              cachetResponse.statusText,
+            );
+          }
+        } catch (error) {
+          console.error("Failed to fetch Cachet user info:", error);
         }
-
-        const cachetData = await cachetResponse.json();
 
         return {
           id: userInfo.id,
           email: userInfo.primary_email,
           emailVerified: true,
-          name: cachetData.displayName || userInfo.primary_email.split("@")[0],
+          name:
+            cachetData.displayName ||
+            userInfo.primary_email?.split("@")[0] ||
+            userInfo.slack_id,
           slack_id: userInfo.slack_id,
           image: cachetData.imageUrl,
         };

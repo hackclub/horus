@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb for Horus: Bun toolchain and node_modules from bun.lock.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { echo "==> $1"; SECONDS=0; }
+done_step() { echo "    done in ${SECONDS}s"; }
+
+step "bun"
+if ! command -v bun >/dev/null 2>&1; then
+  curl -fsSL --compressed https://bun.sh/install | bash
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+bun --version
+done_step
+
+step "dependencies (bun install --frozen-lockfile)"
+bun install --frozen-lockfile
+done_step
+
+step "env template"
+# Real values come from Amp project secrets/env vars; this only gives tools a file to read.
+[ -f .env ] || cp -- .example.env .env
+done_step

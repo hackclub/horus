@@ -31,7 +31,12 @@ async function getMarmaladeApiKey(
 
   if (!keys) return null;
 
-  return decrypt(keys.apiKey) || null;
+  try {
+    return decrypt(keys.apiKey) || null;
+  } catch {
+    // Rotated ENCRYPTION_KEY or a corrupted row: treat as no key.
+    return null;
+  }
 }
 
 export async function setMarmaladeApiKey(

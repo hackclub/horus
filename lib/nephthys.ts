@@ -42,6 +42,27 @@ export type NephthysTicketFilter = {
   before?: string;
 };
 
+// A bare hostname with an optional port. Anything else (paths, queries,
+// credentials) could smuggle a request or a key somewhere unexpected.
+const PLAIN_HOST =
+  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/;
+
+/**
+ * Normalizes a Nephthys host, or returns null when it isn't a public
+ * hostname. Rejects IP literals and local names so a saved host can't point
+ * the server at internal services.
+ */
+export function normalizeNephthysHost(host: unknown): string | null {
+  if (typeof host !== "string") return null;
+  const h = host.trim().toLowerCase();
+  if (!PLAIN_HOST.test(h)) return null;
+  const name = h.replace(/:\d+$/, "");
+  if (!name.includes(".")) return null; // localhost, intranet names
+  if (/^[\d.]+$/.test(name)) return null; // IPv4 literal
+  if (name.endsWith(".localhost") || name.endsWith(".internal")) return null;
+  return h;
+}
+
 export async function fetchNephthys<T>(
   path: string,
   host: string | null,
@@ -49,6 +70,9 @@ export async function fetchNephthys<T>(
 ): Promise<T> {
   if (!host) {
     throw new Error(`Missing required parameter: host (for ${path})`);
+  }
+  if (!normalizeNephthysHost(host)) {
+    throw new Error(`Refusing to fetch from ${host}: not a public hostname`);
   }
 
   const url = `https://${host}${path}`;
@@ -262,9 +286,10 @@ export async function getTicketsTTR(host: string) {
   const results = await fetchNephthys<Ticket[]>(
     `/api/tickets?${params}`,
     host,
-    {
-      revalidate: 300,
-    },
+    // A year of closed tickets is too big for Next's 2 MB fetch cache, so
+    // skip it (the caller's "use cache" keeps the small chart instead) and
+    // give the slow request more time.
+    { revalidate: 0, timeoutMs: 30_000 },
   );
 
   const chartData: { name: TimeDurations; value: number; fill: string }[] = [

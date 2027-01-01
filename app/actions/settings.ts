@@ -19,7 +19,7 @@ import {
 } from "@/lib/auth-permissions";
 import { encrypt } from "@/lib/encryption";
 import { isErrorResponse, toErrorResponse } from "@/lib/errors";
-import { checkNephthysKey } from "@/lib/nephthys";
+import { checkNephthysKey, normalizeNephthysHost } from "@/lib/nephthys";
 import { censorKey } from "@/lib/user-keys";
 import type { ErrorResponse } from "@/types/error";
 import { searchGlobalUsers } from "./shared";
@@ -158,7 +158,13 @@ export async function updateIdentity(input: {
 
   const set: Record<string, unknown> = {};
   if (input.name !== undefined) set.name = input.name;
-  if (input.slug !== undefined) set.slug = input.slug.toLowerCase();
+  if (input.slug !== undefined) {
+    const slug = String(input.slug).trim().toLowerCase();
+    if (!/^[a-z0-9-]+$/.test(slug)) {
+      throw new Error("Slug may only contain a-z, 0-9 and dashes");
+    }
+    set.slug = slug;
+  }
   if (input.logo !== undefined) set.logo = input.logo || null;
   if (input.transparent !== undefined) {
     const current = await db.query.organization.findFirst({
@@ -191,19 +197,20 @@ export async function updateNephthys(input: {
   });
   const instanceId = await instanceIdFor(organizationId);
 
+  // Build the row explicitly: spreading client input would let a caller pass
+  // another instance's instanceId and overwrite its host.
+  const host = normalizeNephthysHost(input.host);
+  if (!host) throw new Error("Host must be a plain public hostname");
+  const data = { host, slackChannel: String(input.slackChannel).trim() };
+
   await db
     .insert(nephthys_host)
-    .values({ instanceId, ...input })
-    .onConflictDoUpdate({ target: nephthys_host.instanceId, set: input });
+    .values({ instanceId, ...data })
+    .onConflictDoUpdate({ target: nephthys_host.instanceId, set: data });
   revalidate();
 }
 
 // ==================== nephthys api key (general:write) ====================
-
-// A bare hostname with an optional port. Anything else (paths, queries,
-// credentials) could smuggle the key somewhere unexpected.
-const PLAIN_HOST =
-  /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/i;
 
 /**
  * One key per instance. It's checked against the instance's current host
@@ -240,7 +247,7 @@ export async function setNephthysKey(
       message: "Save the Nephthys host first.",
     };
   }
-  if (!PLAIN_HOST.test(host.host)) {
+  if (!normalizeNephthysHost(host.host)) {
     return {
       error: "InvalidInput",
       message: `The Nephthys host (${host.host}) isn't a plain hostname, so Horus won't send a key to it. Fix the host above first.`,
@@ -347,6 +354,10 @@ export async function updateInstanceMemberRole(
   memberId: string,
   role: OrgRole,
 ) {
+  if (!ORG_ROLES.includes(role)) {
+    throw new Error(`Invalid role: ${role}`);
+  }
+
   const { organizationId } = await requireInstance({
     instance: ["members:write"],
   });
@@ -365,12 +376,18 @@ export async function updateInstanceMemberRole(
 }
 
 export async function removeInstanceMember(memberId: string) {
-  const { organizationId } = await requireInstance({
+  const { organizationId, role } = await requireInstance({
     instance: ["members:write"],
   });
   const target = await memberInOrg(memberId, organizationId);
 
-  if (target.role === "sponsor") await assertNotLastSponsor(organizationId);
+  // Admins hold members:write too, but only a sponsor may remove a sponsor.
+  if (isSponsorRole(target.role)) {
+    if (!authorizeInstanceRole(role, { instance: ["danger:write"] })) {
+      throw new Error("Only a sponsor can remove a sponsor");
+    }
+    await assertNotLastSponsor(organizationId);
+  }
 
   await db.delete(member).where(eq(member.id, memberId));
   revalidate();
@@ -448,12 +465,17 @@ async function memberInOrg(memberId: string, organizationId: string) {
   return m;
 }
 
+// Roles can be comma lists ("admin,sponsor") when set by a super admin.
+function isSponsorRole(role: string) {
+  return role.split(",").includes("sponsor");
+}
+
 async function assertNotLastSponsor(organizationId: string) {
-  const sponsors = await db.query.member.findMany({
-    where: { organizationId, role: "sponsor" },
-    columns: { id: true },
+  const members = await db.query.member.findMany({
+    where: { organizationId },
+    columns: { role: true },
   });
-  if (sponsors.length <= 1) {
+  if (members.filter((m) => isSponsorRole(m.role)).length <= 1) {
     throw new Error("Transfer ownership first — an instance needs a sponsor");
   }
 }

@@ -15,10 +15,10 @@ export async function GetInstances(input?: {
   const { onlyMemberInstances = false, includePrivateInstances = false } =
     input || {};
 
-  // Only allow super admin to view private instances
-  const session = await auth.api.getSession({ headers: await headers() });
-
+  // Only allow super admin to view private instances. The public directory
+  // needs no session, so don't pay for the lookup there.
   if (includePrivateInstances || onlyMemberInstances) {
+    const session = await auth.api.getSession({ headers: await headers() });
     if (!session) return { error: "Unauthorized" };
     if (includePrivateInstances && !userIsSuperAdmin(session.user.role))
       return { error: "Forbidden" };
@@ -31,11 +31,17 @@ export async function GetInstances(input?: {
     },
   });
 
+  // Counts are decoration on top of the DB list: a Redis blip shouldn't 500
+  // the whole directory.
   let redisStats: RedisInstanceStats = {};
-  const redisStatsString = await redis.get("instanceStats");
-  if (redisStatsString && typeof redisStatsString === "object") {
-    // hopes and prayers right here
-    redisStats = redisStatsString as RedisInstanceStats;
+  try {
+    const redisStatsString = await redis.get("instanceStats");
+    if (redisStatsString && typeof redisStatsString === "object") {
+      // hopes and prayers right here
+      redisStats = redisStatsString as RedisInstanceStats;
+    }
+  } catch (error) {
+    console.error("[instances] reading instanceStats from Redis failed", error);
   }
 
   const transformedData = data.map((instance) => {

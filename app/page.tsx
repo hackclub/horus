@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { Footer } from "@/components/footer";
 import {
   InstanceCard,
@@ -42,25 +42,20 @@ export default async function Home() {
   );
 }
 
+// Both grids read the same list; fetch it once per request.
+const getDirectory = cache(GetInstances);
+
 async function InstanceGrid({ deprecated = false }: { deprecated?: boolean }) {
-  const instances = unwrap(await GetInstances(), "instance directory");
+  const instances = unwrap(await getDirectory(), "instance directory");
 
   const normalInstances = instances
+    .filter((instance) => instance.deprecated === deprecated)
     .sort((a, b) => {
       const statsA = a.openTickets + a.resolvedTickets + a.inProgressTickets;
       const statsB = b.openTickets + b.resolvedTickets + b.inProgressTickets;
 
       return statsB - statsA;
-    })
-    .reduce(
-      (acc, instance) => {
-        if (instance.deprecated === deprecated) {
-          acc.push(instance);
-        }
-        return acc;
-      },
-      [] as typeof instances,
-    );
+    });
   return (
     <>
       {normalInstances?.map((instance) => (

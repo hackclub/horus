@@ -15,7 +15,7 @@ export async function getCachetUser(
 
   try {
     const response = await fetch(url, {
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(3000),
       headers: { accept: "application/json" },
       next: { revalidate: 60 * 60 * 6 },
     });
