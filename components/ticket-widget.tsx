@@ -25,12 +25,18 @@ interface TicketWidgetProps {
   ticketThreadLink?: string | null;
 }
 
-const TicketWidgetData: Record<TicketWidgetTypes, { title: string }> = {
+const TicketWidgetData: Record<
+  TicketWidgetTypes,
+  { title: string; subtitle: string; empty?: string }
+> = {
   oldest: {
     title: "Oldest Unanswered",
+    subtitle: "waiting for a helper",
   },
   checkup: {
     title: "Ticket Check Up",
+    subtitle: "your oldest open claim",
+    empty: "Nothing claimed by you is still open.",
   },
 };
 
@@ -114,13 +120,14 @@ export function TicketWidget({
             <h1
               className={cn(
                 "text-4xl font-bold",
-                (getTicketAge() || 0) > 6 ? "text-destructive" : "text-primary",
+                // Same cut-off as the queue tables: older than a week is red.
+                (getTicketAge() || 0) > 7 ? "text-destructive" : "text-primary",
               )}
             >
               {(getTicketAge() || 0).toFixed(1)}d
             </h1>
             <p className="text-muted-foreground">
-              slow response · #{ticket?.id}
+              {TicketWidgetData[ticketWidgetType].subtitle} · #{ticket?.id}
             </p>
             <p className="text-lg ph-no-capture">
               {ticketDisplayTitle(ticket)}
@@ -158,7 +165,7 @@ export function TicketWidget({
               ? "Loading..."
               : !session?.user && ticketWidgetType === "checkup"
                 ? "Sign in to see this"
-                : caughtUp}
+                : (TicketWidgetData[ticketWidgetType].empty ?? caughtUp)}
           </h1>
         </CardContent>
       )}

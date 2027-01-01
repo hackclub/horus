@@ -1,5 +1,3 @@
-"use client";
-
 import type { CachetEnrichedHelper } from "@/types/nephthys";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Card, CardContent, CardHeader } from "./ui/card";
@@ -11,7 +9,7 @@ export function HelperLeaderboardWidget({
   helperData?: CachetEnrichedHelper[];
   maxHelperCount?: number;
 }) {
-  const leaderTicketCount = Math.max(...helperData.map((h) => h.count));
+  const leaderTicketCount = Math.max(1, ...helperData.map((h) => h.count));
 
   return (
     <Card className="grid-cols-1">
@@ -19,7 +17,12 @@ export function HelperLeaderboardWidget({
         <h1 className="text-lg">Helper leaderboard</h1>
       </CardHeader>
       <CardContent className="flex flex-col items-left gap-2">
-        {helperData
+        {helperData.length === 0 && (
+          <p className="text-muted-foreground text-center">
+            Nobody has closed a ticket here yet.
+          </p>
+        )}
+        {[...helperData]
           .sort((a, b) => b.count - a.count)
           .slice(0, maxHelperCount)
           .map((helper, index) => (

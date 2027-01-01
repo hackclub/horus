@@ -16,12 +16,17 @@ function ErrorFallback(_props: { title: string }, { error, retry }: ErrorInfo) {
   }
   return (
     <PageWrapper variant="tight">
-      <PageHeader title={err.message} breadcrumb={"ERROR"}>
+      <PageHeader title="Something broke." breadcrumb={"ERROR"}>
         <PageDescription>
           {err.name}: {err.message}
-          <br />
-          <br />
-          Stack: {err.stack}
+          {/* Stacks are for us, not for helpers in production. */}
+          {process.env.NODE_ENV !== "production" && (
+            <>
+              <br />
+              <br />
+              Stack: {err.stack}
+            </>
+          )}
         </PageDescription>
         <div className="flex flex-row gap-2">
           <Button size={"xl"} className={"text-md px-4 py-0"} onClick={retry}>

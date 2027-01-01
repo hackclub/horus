@@ -2,7 +2,7 @@
 
 import { ChevronRight } from "lucide-react";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState } from "react";
 import { updatePreferences } from "@/app/actions/preferences";
 import { toast } from "@/components/ui/toast";
@@ -16,38 +16,38 @@ export function InstanceCard({
   name,
   slug,
   stats,
+  staleMinutes,
   imageUrl,
   deprecated = false,
 }: {
   name: string;
   slug: string;
+  /** null when the stats cron has never recorded this instance. */
   stats: {
     open: number;
     resolved: number;
     inProgress: number;
-  };
+  } | null;
+  /** Minutes since the counts were fetched, when older than a normal run. */
+  staleMinutes?: number | null;
   imageUrl?: string | null;
   deprecated?: boolean;
 }) {
-  const router = useRouter();
   const [isHovered, setIsHovered] = useState(false);
 
-  async function handleSelectHost() {
-    await updatePreferences({
-      defaultHost: slug,
-    });
-    const changeOrg = await authClient.organization.setActive({
-      organizationSlug: slug,
-    });
-
-    if (changeOrg.error) {
-      if (changeOrg.error.status !== 403)
-        toast.add({
-          title: "Error",
-          description: "Failed to change active organization",
-        });
-    }
-    router.push(`/dashboard/${slug}`);
+  // Remember the choice in the background; the link navigates right away
+  // (and cmd/middle-click still opens a new tab).
+  function handleSelectHost() {
+    void updatePreferences({ defaultHost: slug });
+    void authClient.organization
+      .setActive({ organizationSlug: slug })
+      .then((changeOrg) => {
+        if (changeOrg.error && changeOrg.error.status !== 403)
+          toast.add({
+            title: "Error",
+            description: "Failed to change active organization",
+          });
+      });
   }
 
   function handleMouseEnter() {
@@ -65,19 +65,19 @@ export function InstanceCard({
   return (
     <Card
       key={slug}
-      onClick={() => handleSelectHost()}
       className={cn(
         "cursor-pointer border-2 p-0",
         deprecated ? "border-orange-400" : "",
       )}
     >
       <CardContent className="p-0 h-full">
-        <button
-          type="button"
+        <Link
+          href={`/dashboard/${slug}`}
+          onClick={handleSelectHost}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={handleMouseLeave}
           className={cn(
-            "relative overflow-hidden cursor-pointer aspect-video w-full h-full",
+            "relative block overflow-hidden cursor-pointer aspect-video w-full h-full",
           )}
         >
           {imageUrl && (
@@ -93,16 +93,10 @@ export function InstanceCard({
           {deprecated && (
             <Tooltip>
               <TooltipTrigger
-                render={
-                  <div className="text-lg font-bold text-orange-400">
-                    DEPRECATED
-                  </div>
-                } // Perfect spacing idk
+                render={<div />}
                 className="absolute top-0 right-0 bg-card rounded-bl-md flex items-center justify-center px-2 py-1"
               >
-                <div className="absolute top-0 right-0 bg-card rounded-bl-md flex items-center justify-center px-2 py-1">
-                  <DeprecatedBadgeText />
-                </div>
+                <DeprecatedBadgeText />
               </TooltipTrigger>
               <TooltipContent>
                 This instance is deprecated and can be removed at any time.
@@ -118,17 +112,22 @@ export function InstanceCard({
           >
             <div className="flex flex-col gap-2 mt-auto text-left">
               <h3 className="text-lg font-bold">{name}</h3>
+              {staleMinutes != null && (
+                <p className="text-xs text-orange-400">
+                  Counts from {formatAge(staleMinutes)} ago, may be out of date
+                </p>
+              )}
               <div className="flex flex-row justify-between">
                 <div className="flex flex-row gap-4 text-sm text-muted-foreground">
                   <div className="flex flex-col text-left">
                     <p className="text-xl font-bold text-destructive">
-                      {stats.open}
+                      {stats?.open ?? "—"}
                     </p>
                     <p className="text-xs text-muted-foreground">OPEN</p>
                   </div>
                   <div className="flex flex-col text-left">
                     <p className="text-xl font-bold text-orange-400">
-                      {stats.inProgress}
+                      {stats?.inProgress ?? "—"}
                     </p>
                     <p className="text-xs tracking-tight text-muted-foreground">
                       IN PROGRESS
@@ -136,7 +135,7 @@ export function InstanceCard({
                   </div>
                   <div className="flex flex-col text-left">
                     <p className="text-xl font-bold text-primary">
-                      {stats.resolved}
+                      {stats?.resolved ?? "—"}
                     </p>
                     <p className="text-xs text-muted-foreground">RESOLVED</p>
                   </div>
@@ -151,7 +150,7 @@ export function InstanceCard({
               </div>
             </div>
           </div>
-        </button>
+        </Link>
       </CardContent>
     </Card>
   );
@@ -181,4 +180,10 @@ export function InstanceCardLogin() {
 
 export function InstanceCardSkeleton() {
   return <Skeleton className="aspect-video w-full rounded-md" />;
+}
+
+function formatAge(minutes: number) {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60 * 48) return `${Math.round(minutes / 60)}h`;
+  return `${Math.round(minutes / 60 / 24)}d`;
 }

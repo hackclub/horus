@@ -11,7 +11,6 @@ import { Avatar, AvatarImage } from "./ui/avatar";
 import { Badge } from "./ui/badge";
 import { Card } from "./ui/card";
 
-//? claudes plan
 const WINDOW = 4;
 const SLOTS = WINDOW * 2 + 1;
 

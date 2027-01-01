@@ -1,4 +1,6 @@
+import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import {
   fetchNephthysStats,
@@ -21,6 +23,8 @@ import {
   TicketsWidget,
 } from "@/components/ticket-table";
 import { TicketWidget } from "@/components/ticket-widget";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { auth } from "@/lib/auth";
 import { isErrorResponse, unwrap } from "@/lib/errors";
 import { hasAiKey } from "@/lib/user-keys";
@@ -38,10 +42,9 @@ const instanceFor = cache(getInstanceBySlug);
 
 const viewerDataFor = cache(async (slug: string) => {
   const instance = await instanceFor(slug);
-  if (!instance)
-    throw new Error(
-      `Couldn't find organization, nephthys hostname or instance (${slug}) by slug`,
-    );
+  // Unknown slugs are mostly bots probing /dashboard/env.js and friends: a
+  // 404, not an error in the logs.
+  if (!instance) notFound();
   const session = await auth.api.getSession({ headers: await headers() });
   const [ticketsResult, aiEnabled] = await Promise.all([
     loadViewerTickets(instance, session?.user?.id, {
@@ -51,6 +54,17 @@ const viewerDataFor = cache(async (slug: string) => {
   ]);
   return { instance, session, ticketsResult, aiEnabled };
 });
+
+// A helper with several instances open needs to tell the tabs apart.
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ host: string }>;
+}): Promise<Metadata> {
+  const { host } = await params;
+  const instance = await instanceFor(host);
+  return { title: instance?.name ?? host };
+}
 
 export default async function Dashboard({
   params,
@@ -63,16 +77,7 @@ export default async function Dashboard({
       <ErrorFallback title={"ERR"}>
         <PageWrapper variant="tight">
           <Suspense>
-            <DashboardHeader
-              params={params}
-              description={
-                <Suspense
-                  fallback={<PageDescription>Loading...</PageDescription>}
-                >
-                  <StatsPageDescription params={params} />
-                </Suspense>
-              }
-            />
+            <HeaderSection params={params} />
           </Suspense>
 
           <Suspense fallback={<TicketsSectionFallback />}>
@@ -83,9 +88,9 @@ export default async function Dashboard({
             <Suspense
               fallback={
                 <>
-                  <TicketAgeChartWidget />
-                  <StatusChartWidget />
-                  <HelperLeaderboardWidget />
+                  <WidgetSkeleton title="Time-to-resolution" />
+                  <WidgetSkeleton title="Status breakdown" />
+                  <WidgetSkeleton title="Helper leaderboard" />
                 </>
               }
             >
@@ -96,6 +101,26 @@ export default async function Dashboard({
       </ErrorFallback>
       <Footer />
     </>
+  );
+}
+
+async function HeaderSection({
+  params,
+}: {
+  params: Promise<{ host: string }>;
+}) {
+  const { host } = await params;
+  const instance = await instanceFor(host);
+  return (
+    <DashboardHeader
+      instanceName={instance?.name ?? host}
+      slackChannel={instance?.slackChannel ?? null}
+      description={
+        <Suspense fallback={<PageDescription>Loading...</PageDescription>}>
+          <StatsPageDescription params={params} />
+        </Suspense>
+      }
+    />
   );
 }
 
@@ -162,15 +187,17 @@ async function TicketsSection({
     />
   );
 
-  const oldestTicket = tickets.reduce(
-    (oldest, ticket) => {
-      if (!oldest || ticket.created_at < oldest.created_at) {
-        return ticket;
-      }
-      return oldest;
-    },
-    null as TicketType | null,
-  );
+  const oldest = (list: TicketType[]) =>
+    list.reduce<TicketType | null>(
+      (o, t) => (!o || t.created_at < o.created_at ? t : o),
+      null,
+    );
+  // Unanswered = nobody has claimed it yet.
+  const oldestTicket = oldest(tickets.filter((t) => !t.assigned_to));
+  // Check up: the claim of yours that has been sitting longest.
+  const checkupTicket = slackId
+    ? oldest(tickets.filter((t) => t.assigned_to?.slack_id === slackId))
+    : null;
 
   return (
     <TicketPeekProvider
@@ -191,7 +218,7 @@ async function TicketsSection({
         />
         <TicketWidget
           slackChannel={slackChannel}
-          ticket={null} // TODO: Implement this
+          ticket={checkupTicket}
           ticketWidgetType={"checkup"}
         />
         <SurveyWidget />
@@ -250,8 +277,8 @@ async function StatsSection({ params }: { params: Promise<{ host: string }> }) {
     fetchNephthysStats(instance.host),
   ]);
 
-  // A slow or failing stats call degrades these widgets to their empty state
-  // instead of throwing and taking the ticket queue down with it.
+  // A slow or failing stats call degrades these widgets instead of throwing
+  // and taking the ticket queue down with it.
   return (
     <StatsWidgets
       ticketsTTR={isErrorResponse(ticketsTTR) ? undefined : ticketsTTR}
@@ -269,15 +296,57 @@ function StatsWidgets({
 }) {
   return (
     <>
-      <TicketAgeChartWidget ticketsTTR={ticketsTTR} />
-      <StatusChartWidget
-        openCount={stats?.all_time?.tickets_open || 0}
-        inProgressCount={stats?.all_time?.tickets_in_progress || 0}
-        closedCount={stats?.all_time?.tickets_closed || 0}
-      />
-      <HelperLeaderboardWidget
-        helperData={stats?.all_time?.helpers_leaderboard || []}
-      />
+      {ticketsTTR ? (
+        <TicketAgeChartWidget ticketsTTR={ticketsTTR} />
+      ) : (
+        <UnavailableWidget title="Time-to-resolution" />
+      )}
+      {stats ? (
+        <>
+          <StatusChartWidget
+            openCount={stats.all_time?.tickets_open || 0}
+            inProgressCount={stats.all_time?.tickets_in_progress || 0}
+            closedCount={stats.all_time?.tickets_closed || 0}
+          />
+          <HelperLeaderboardWidget
+            helperData={stats.all_time?.helpers_leaderboard || []}
+          />
+        </>
+      ) : (
+        <>
+          <UnavailableWidget title="Status breakdown" />
+          <UnavailableWidget title="Helper leaderboard" />
+        </>
+      )}
     </>
+  );
+}
+
+function WidgetSkeleton({ title }: { title: string }) {
+  return (
+    <Card>
+      <CardHeader>
+        <h1 className="text-lg">{title}</h1>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-4 w-2/3 mx-auto" />
+      </CardContent>
+    </Card>
+  );
+}
+
+function UnavailableWidget({ title }: { title: string }) {
+  return (
+    <Card>
+      <CardHeader>
+        <h1 className="text-lg">{title}</h1>
+      </CardHeader>
+      <CardContent className="my-auto">
+        <p className="text-muted-foreground text-center">
+          Nephthys didn't answer in time. Try again in a minute.
+        </p>
+      </CardContent>
+    </Card>
   );
 }

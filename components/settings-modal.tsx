@@ -290,7 +290,14 @@ function GeneralPanel() {
         </Button>
       </SettingContainer>
 
-      {!isPending && userInstances.length === 0 ? (
+      {!isPending && !session?.user ? (
+        <SettingCallout
+          type={"destructive"}
+          icon={<MailWarning size={24} />}
+          text="Sign in to set instance preferences"
+          description="These settings are saved to your Hack Club account."
+        />
+      ) : !isPending && userInstances.length === 0 ? (
         <SettingCallout
           type={"destructive"}
           icon={<MailWarning size={24} />}
@@ -302,7 +309,7 @@ function GeneralPanel() {
           <SettingCallout
             type={"default"}
             icon={<InfoIcon size={24} />}
-            text="Theese settings require being a member of the instance"
+            text="These settings require being a member of the instance"
             description="If you are unsure of who to contact, please reach out to @Simon K on Slack or send a message in the #horus channel! :)"
           />
           <SettingContainer>
@@ -375,7 +382,7 @@ function GeneralPanel() {
           <SettingContainer>
             <SettingHeader
               title="Low Traffic Hosts"
-              description="Add hosts here to get an alternative interface more optimization for low-traffic instances."
+              description="Add hosts here to get the full queue at the top of the dashboard, for instances where it stays short."
             />
             <Button
               className="gap-2"
