@@ -26,8 +26,8 @@ export const metadata: Metadata = {
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_BETTER_AUTH_URL || "http://localhost:3000",
   ),
-  title: "Horus Dashboard",
-  description: "keep track of your tickets",
+  title: { template: "%s · Horus", default: "Horus Dashboard" },
+  description: "Every Hack Club support channel in one place.",
 };
 
 export default function RootLayout({

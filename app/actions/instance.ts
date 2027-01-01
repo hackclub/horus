@@ -73,9 +73,15 @@ export async function GetInstances(input?: {
       instanceId: instance.id,
       organizationId: instance.organizationId,
       name: instance.name,
-      resolvedTickets: redisStats[instance.id]?.resolvedTickets || 0,
-      openTickets: redisStats[instance.id]?.openTickets || 0,
-      inProgressTickets: redisStats[instance.id]?.inProgressTickets || 0,
+      // Missing counts stay null so the directory shows "—", not a fake 0.
+      stats: redisStats[instance.id]
+        ? {
+            openTickets: redisStats[instance.id].openTickets,
+            inProgressTickets: redisStats[instance.id].inProgressTickets,
+            resolvedTickets: redisStats[instance.id].resolvedTickets,
+            updatedAt: redisStats[instance.id].updatedAt ?? null,
+          }
+        : null,
       slug: instance.organization.slug,
       imageUrl: instance.organization?.logo || null,
       slackChannel: instance.nephthys_host?.slackChannel || null,

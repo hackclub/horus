@@ -42,20 +42,29 @@ export default async function Home() {
   );
 }
 
+// The stats cron runs every 15 minutes (Orchard job run-cron-15-min).
+const STALE_AFTER_MINUTES = 45;
+
 // Both grids read the same list; fetch it once per request.
 const getDirectory = cache(GetInstances);
 
 async function InstanceGrid({ deprecated = false }: { deprecated?: boolean }) {
   const instances = unwrap(await getDirectory(), "instance directory");
 
+  const total = (s: (typeof instances)[number]["stats"]) =>
+    s ? s.openTickets + s.resolvedTickets + s.inProgressTickets : 0;
   const normalInstances = instances
     .filter((instance) => instance.deprecated === deprecated)
-    .sort((a, b) => {
-      const statsA = a.openTickets + a.resolvedTickets + a.inProgressTickets;
-      const statsB = b.openTickets + b.resolvedTickets + b.inProgressTickets;
+    .sort((a, b) => total(b.stats) - total(a.stats));
 
-      return statsB - statsA;
-    });
+  // Older than a few missed runs means fetches are failing for this
+  // instance, so say so instead of passing the numbers off as live.
+  const now = Date.now();
+  const staleMinutes = (updatedAt: string | null | undefined) => {
+    if (!updatedAt) return null;
+    const minutes = Math.floor((now - Date.parse(updatedAt)) / 60_000);
+    return minutes > STALE_AFTER_MINUTES ? minutes : null;
+  };
   return (
     <>
       {normalInstances?.map((instance) => (
@@ -63,15 +72,18 @@ async function InstanceGrid({ deprecated = false }: { deprecated?: boolean }) {
           key={instance.instanceId}
           name={instance.name}
           slug={instance.slug}
-          stats={{
-            open: instance.openTickets,
-            resolved: instance.resolvedTickets,
-            inProgress: instance.inProgressTickets,
-          }}
+          stats={
+            instance.stats && {
+              open: instance.stats.openTickets,
+              resolved: instance.stats.resolvedTickets,
+              inProgress: instance.stats.inProgressTickets,
+            }
+          }
+          staleMinutes={staleMinutes(instance.stats?.updatedAt)}
           imageUrl={instance.imageUrl}
           deprecated={instance.deprecated}
         />
-      ))}{" "}
+      ))}
     </>
   );
 }

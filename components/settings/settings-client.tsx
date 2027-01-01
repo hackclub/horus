@@ -90,7 +90,7 @@ const SectionMeta: Record<
   },
   Nephthys: {
     description:
-      "Setup your nephthys instance and configure your slack channel.",
+      "Set up your Nephthys instance and configure your Slack channel.",
     destructive: false,
   },
   Jelly: {
@@ -125,7 +125,7 @@ export function SettingsClient({ data }: { data: SettingsData }) {
           <Card className="w-full border-2">
             <CardContent className="py-8 text-center text-muted-foreground">
               Go back to the <LinkHref href="/">homepage</LinkHref> and
-              re-select an instance you are apart of.
+              re-select an instance you are a part of.
             </CardContent>
           </Card>
         </PageWrapper>

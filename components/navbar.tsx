@@ -1,8 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { usePathname, useRouter } from "next/navigation";
-import { useTheme } from "next-themes";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Suspense } from "react";
 import { authClient } from "@/lib/auth-client";
 import { cn, userIsSuperAdmin } from "@/lib/utils";
@@ -25,7 +25,6 @@ import { Skeleton } from "./ui/skeleton";
 
 export default function Navbar() {
   const { data: session, isPending } = authClient.useSession();
-  const theme = useTheme();
 
   function handleLogin() {
     authClient.signIn.oauth2({
@@ -49,7 +48,8 @@ export default function Navbar() {
             className="flex items-center gap-4"
             style={{ width: 333 / 4, height: 122 / 4 }}
           >
-            {theme.theme === "light" ? (
+            {/* CSS picks the logo, so "system" theme users get the right one. */}
+            <Link href="/" aria-label="Horus home">
               <Image
                 src="/Horus_Transparent_Dark.png"
                 alt="Horus"
@@ -57,9 +57,8 @@ export default function Navbar() {
                 height={122}
                 loading="eager"
                 priority
-                className="object-contain"
+                className="object-contain dark:hidden"
               />
-            ) : (
               <Image
                 src="/Horus_Transparent.png"
                 alt="Horus"
@@ -67,9 +66,9 @@ export default function Navbar() {
                 height={122}
                 loading="eager"
                 priority
-                className="object-contain"
+                className="object-contain hidden dark:block"
               />
-            )}
+            </Link>
           </div>
           <div className="flex items-center gap-2">
             {session?.session.impersonatedBy && (
@@ -153,31 +152,10 @@ export default function Navbar() {
           </div>
         </div>
       </div>
-      <div className="border-b bg-card">
-        <div className="max-w-6xl mx-auto flex flex-row items-center px-10">
-          <PageButton path={"/"} displayName="Home" />
-          <PageButton
-            path={`/dashboard/${session?.preferences?.defaultHost}`}
-            displayName="Dashboard"
-            disabled={!isPending && !session?.preferences?.defaultHost}
-          />
-          <PageButton
-            path={`/dashboard/${session?.preferences?.defaultHost}/review`}
-            displayName="Review"
-            disabled={!isPending && !session?.preferences?.defaultHost}
-          />
-          <Suspense fallback={null}>
-            <SettingsButtonComponent />
-          </Suspense>
-          {userIsSuperAdmin(session?.user.role) && (
-            <PageButton
-              path={"/dashboard/admin"}
-              displayName="Admin"
-              superAdminOnly={true}
-            />
-          )}
-        </div>
-      </div>
+      {/* Reads the pathname, so it must sit inside Suspense to prerender. */}
+      <Suspense fallback={<div className="border-b bg-card h-12" />}>
+        <NavTabs />
+      </Suspense>
     </>
   );
 }
@@ -216,42 +194,42 @@ function PageButton({
 function PageButtonComponent({
   path,
   displayName,
-  isPending,
   disabled,
   superAdminOnly = false,
 }: {
   path: string;
   displayName: string;
-  isPending?: boolean;
   disabled?: boolean;
   superAdminOnly?: boolean;
 }) {
-  const router = useRouter();
   const pathName = usePathname();
+  const current = pathName === path;
+  const className = cn(
+    "p-3 border-b-3 border-b-transparent text-muted-foreground",
+    current && "border-b-primary text-foreground border-solid!",
+    superAdminOnly && "border-b-3 border-restricted border-dashed",
+  );
 
-  function isCurrentPage() {
-    if (path === "/dashboard" && pathName.startsWith("/dashboard")) {
-      if (pathName.includes("settings")) return false;
-      if (pathName.includes("admin")) return false;
-      return true;
-    }
-    return pathName === path;
+  // A real link, so cmd/middle-click opens a new tab.
+  if (disabled) {
+    return (
+      <span
+        aria-disabled="true"
+        className={cn(className, "opacity-50 cursor-not-allowed")}
+      >
+        {displayName}
+      </span>
+    );
   }
 
   return (
-    <button
-      type="button"
-      onClick={() => router.push(path)}
-      className={cn(
-        "p-3 border-b-3 border-b-transparent text-muted-foreground",
-        "disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed",
-        isCurrentPage() && "border-b-primary text-foreground border-solid!",
-        superAdminOnly && "border-b-3 border-restricted border-dashed",
-      )}
-      disabled={isPending || disabled}
+    <Link
+      href={path}
+      aria-current={current ? "page" : undefined}
+      className={className}
     >
       {displayName}
-    </button>
+    </Link>
   );
 }
 
@@ -286,4 +264,45 @@ function SettingsButtonComponent() {
   if (canEditCurrentHost())
     return <PageButton path={"/dashboard/settings"} displayName="Settings" />;
   else return null;
+}
+
+function NavTabs() {
+  const { data: session } = authClient.useSession();
+  const pathname = usePathname();
+
+  // Tabs follow the instance on screen (shared links, signed-out visitors),
+  // and fall back to the user's default instance elsewhere.
+  const viewedSlug = pathname?.match(/^\/dashboard\/([^/]+)/)?.[1];
+  const currentSlug =
+    viewedSlug && viewedSlug !== "settings" && viewedSlug !== "admin"
+      ? viewedSlug
+      : session?.preferences?.defaultHost;
+
+  return (
+    <div className="border-b bg-card">
+      <nav className="max-w-6xl mx-auto flex flex-row items-center px-10">
+        <PageButton path={"/"} displayName="Home" />
+        <PageButton
+          path={`/dashboard/${currentSlug}`}
+          displayName="Dashboard"
+          disabled={!currentSlug}
+        />
+        <PageButton
+          path={`/dashboard/${currentSlug}/review`}
+          displayName="Review"
+          disabled={!currentSlug}
+        />
+        <Suspense fallback={null}>
+          <SettingsButtonComponent />
+        </Suspense>
+        {userIsSuperAdmin(session?.user.role) && (
+          <PageButton
+            path={"/dashboard/admin"}
+            displayName="Admin"
+            superAdminOnly={true}
+          />
+        )}
+      </nav>
+    </div>
+  );
 }

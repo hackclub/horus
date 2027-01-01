@@ -129,7 +129,7 @@ function TicketTable({
     {
       id: "created_at",
       name: "Created",
-      width: tickets?.length || 0 < 12 ? 163 : 150, // Fits perfect in max width (needs fix for longer lists)
+      width: (tickets?.length || 0) < 12 ? 163 : 150, // Fits perfect in max width (needs fix for longer lists)
       cellRenderer: DateCellRenderer,
     },
   ];
@@ -175,9 +175,9 @@ export function AssignedTicketsWidget({
   useEffect(() => {
     if (!staffIds.length) return;
     getCachetUsers(staffIds).then(setStaffs);
-    if (!slackId || !staffIds.includes(slackId)) {
-      setFilterBy(staffIds[0]);
-    }
+    // Signed-in helpers stay filtered on themselves even with nothing
+    // assigned, rather than silently seeing someone else's tickets.
+    if (!slackId) setFilterBy(staffIds[0]);
   }, [staffIds, slackId]);
 
   // const sortByOptions = [

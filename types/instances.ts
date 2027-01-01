@@ -2,9 +2,13 @@ export type InstanceApiData = {
   instanceId: string;
   organizationId: string;
   name: string;
-  resolvedTickets: number;
-  openTickets: number;
-  inProgressTickets: number;
+  /** null when the stats cron has never recorded this instance. */
+  stats: {
+    openTickets: number;
+    inProgressTickets: number;
+    resolvedTickets: number;
+    updatedAt: string | null;
+  } | null;
   slug: string;
   imageUrl: string | null;
   slackChannel: string | null;
