@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { Ticket } from "@/types/nephthys";
 import {
+  categoryCounts,
+  isNewTicket,
+  needsBump,
   slackToPlainText,
   ticketDisplayTitle,
   ticketMatches,
   UNTITLED_TICKET,
+  waitingOn,
 } from "./tickets";
 
 function ticket(overrides: Partial<Ticket> = {}): Ticket {
@@ -96,5 +100,68 @@ describe("ticketMatches", () => {
 
   test("empty query matches everything", () => {
     expect(ticketMatches(ticket(), "  ")).toBe(true);
+  });
+});
+
+describe("claim triage", () => {
+  const now = Date.parse("2027-01-10T12:00:00Z");
+  const daysAgo = (d: number) => new Date(now - d * 86_400_000).toISOString();
+  const helper = { id: 2, slack_id: "U02", username: "fsh" };
+
+  test("a week-old claim with no reply needs a bump, a fresh one doesn't", () => {
+    expect(
+      needsBump(ticket({ assigned_to: helper, created_at: daysAgo(8) }), now),
+    ).toBe(true);
+    expect(
+      needsBump(ticket({ assigned_to: helper, created_at: daysAgo(6) }), now),
+    ).toBe(false);
+  });
+
+  test("recent activity resets the clock on an old claim", () => {
+    const t = ticket({
+      assigned_to: helper,
+      created_at: daysAgo(60),
+      activity: { at: daysAgo(2), by: "helper" },
+    });
+    expect(needsBump(t, now)).toBe(false);
+    expect(waitingOn(t)).toBe("user");
+  });
+
+  test("the user replying puts it back on the helper after a day", () => {
+    const base = { assigned_to: helper, created_at: daysAgo(30) };
+    expect(
+      needsBump(
+        ticket({ ...base, activity: { at: daysAgo(2), by: "user" } }),
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      needsBump(
+        ticket({ ...base, activity: { at: daysAgo(0.5), by: "user" } }),
+        now,
+      ),
+    ).toBe(false);
+  });
+
+  test("unclaimed tickets are never bumps, only new or waiting", () => {
+    const t = ticket({ created_at: daysAgo(30) });
+    expect(needsBump(t, now)).toBe(false);
+    expect(waitingOn(t)).toBe("helper");
+    expect(isNewTicket(ticket({ created_at: daysAgo(0.5) }), now)).toBe(true);
+    expect(isNewTicket(ticket({ created_at: daysAgo(2) }), now)).toBe(false);
+  });
+
+  test("categoryCounts ranks busiest first and skips untagged", () => {
+    expect(
+      categoryCounts([
+        ticket({ category_tag: "grant_cards" }),
+        ticket({ category_tag: "fulfillment" }),
+        ticket({ category_tag: "fulfillment" }),
+        ticket({ category_tag: null }),
+      ]),
+    ).toEqual([
+      ["fulfillment", 2],
+      ["grant_cards", 1],
+    ]);
   });
 });

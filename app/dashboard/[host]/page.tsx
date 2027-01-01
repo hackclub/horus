@@ -14,7 +14,6 @@ import Navbar from "@/components/navbar";
 import { PageWrapper } from "@/components/page-template";
 import { QueueBriefWidget } from "@/components/queue-brief";
 import { StatusChartWidget } from "@/components/status-chart-widget";
-import { SurveyWidget } from "@/components/survey-widget";
 import { PageDescription, PageDescriptionAuth } from "@/components/text-types";
 import { TicketAgeChartWidget } from "@/components/ticket-age-chart-widget";
 import { TicketPeekProvider } from "@/components/ticket-peek";
@@ -22,13 +21,23 @@ import {
   AssignedTicketsWidget,
   TicketsWidget,
 } from "@/components/ticket-table";
-import { TicketWidget } from "@/components/ticket-widget";
+import {
+  ClaimsCard,
+  EscalationsCard,
+  PressureCard,
+  TriageStrip,
+} from "@/components/triage";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auth } from "@/lib/auth";
 import { isErrorResponse, unwrap } from "@/lib/errors";
+import { readActivity, withActivity } from "@/lib/slack-activity";
 import { hasAiKey } from "@/lib/user-keys";
-import { getInstanceBySlug, loadViewerTickets } from "@/lib/viewer";
+import {
+  getInstanceBySlug,
+  getOpenEscalations,
+  loadViewerTickets,
+} from "@/lib/viewer";
 import type {
   CachetEnrichedStats,
   TicketTTR,
@@ -46,13 +55,27 @@ const viewerDataFor = cache(async (slug: string) => {
   // 404, not an error in the logs.
   if (!instance) notFound();
   const session = await auth.api.getSession({ headers: await headers() });
-  const [ticketsResult, aiEnabled] = await Promise.all([
+  const [ticketsResult, aiEnabled, activity] = await Promise.all([
     loadViewerTickets(instance, session?.user?.id, {
       status: "OPEN,IN_PROGRESS",
     }),
     session ? hasAiKey(session.user.id) : false,
+    readActivity(instance.instanceId),
   ]);
-  return { instance, session, ticketsResult, aiEnabled };
+  // Who replied last in each thread, synced from Slack by the cron.
+  const withReplies = isErrorResponse(ticketsResult)
+    ? ticketsResult
+    : {
+        ...ticketsResult,
+        tickets: withActivity(ticketsResult.tickets, activity),
+      };
+  return {
+    instance,
+    session,
+    ticketsResult: withReplies,
+    aiEnabled,
+    activitySyncedAt: activity?.syncedAt ?? null,
+  };
 });
 
 // A helper with several instances open needs to tell the tabs apart.
@@ -163,7 +186,7 @@ async function TicketsSection({
   params: Promise<{ host: string }>;
 }) {
   const { host: selectedHost } = await params;
-  const { instance, session, ticketsResult, aiEnabled } =
+  const { instance, session, ticketsResult, aiEnabled, activitySyncedAt } =
     await viewerDataFor(selectedHost);
   const { host: hostname, slackChannel } = instance;
 
@@ -174,30 +197,16 @@ async function TicketsSection({
     `tickets for ${hostname}`,
   );
   const slackId = session?.user?.slack_id;
+  const member = access !== "signed-out" && access !== "not-member";
+  // Escalation notes are for the instance's own helpers only.
+  const escalations = member
+    ? await openEscalations(instance.instanceId, tickets)
+    : undefined;
 
   const lowTraffic =
     session?.preferences?.lowTrafficHosts?.includes(selectedHost) ?? false;
-
-  // Low traffic instances have a short enough queue to show it whole, up top.
-  const queue = (
-    <TicketsWidget
-      tickets={tickets}
-      slackChannel={slackChannel}
-      unassigned={!lowTraffic}
-    />
-  );
-
-  const oldest = (list: TicketType[]) =>
-    list.reduce<TicketType | null>(
-      (o, t) => (!o || t.created_at < o.created_at ? t : o),
-      null,
-    );
-  // Unanswered = nobody has claimed it yet.
-  const oldestTicket = oldest(tickets.filter((t) => !t.assigned_to));
-  // Check up: the claim of yours that has been sitting longest.
-  const checkupTicket = slackId
-    ? oldest(tickets.filter((t) => t.assigned_to?.slack_id === slackId))
-    : null;
+  // One clock for every age on the page (this section is per request).
+  const now = Date.now();
 
   return (
     <TicketPeekProvider
@@ -210,58 +219,87 @@ async function TicketsSection({
         aiEnabled,
       }}
     >
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 py-2 min-h-66">
-        <TicketWidget
+      {/* What needs me, in the order a helper scans: counts, my claims,
+          what's handed up, then the queue itself. */}
+      <TriageStrip
+        now={now}
+        tickets={tickets}
+        slackId={slackId}
+        escalations={escalations}
+        activitySyncedAt={activitySyncedAt}
+      />
+
+      <div className="grid lg:grid-cols-3 grid-cols-1 gap-4 py-2">
+        {slackId && (
+          <ClaimsCard
+            now={now}
+            tickets={tickets}
+            slackId={slackId}
+            slackChannel={slackChannel}
+          />
+        )}
+        <PressureCard
+          now={now}
+          tickets={tickets}
+          slug={instance.slug}
           slackChannel={slackChannel}
-          ticket={oldestTicket}
-          ticketWidgetType={"oldest"}
+          className={slackId ? undefined : "lg:col-span-3"}
         />
-        <TicketWidget
-          slackChannel={slackChannel}
-          ticket={checkupTicket}
-          ticketWidgetType={"checkup"}
-        />
-        <SurveyWidget />
       </div>
 
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 gap-4 py-2">
-        <div className="col-span-3 flex flex-col gap-4">
-          {session?.user && aiEnabled && (
-            <QueueBriefWidget
-              slug={instance.slug}
-              slackChannel={slackChannel}
-              tickets={tickets}
-            />
-          )}
-          {lowTraffic && queue}
-          {session?.user && (
-            <AssignedTicketsWidget
-              slackId={slackId}
-              tickets={tickets}
-              slackChannel={slackChannel}
-            />
-          )}
-          {!lowTraffic && queue}
-        </div>
+      <div className="flex flex-col gap-4 py-2">
+        {escalations && (
+          <EscalationsCard
+            now={now}
+            escalations={escalations}
+            slug={instance.slug}
+            slackChannel={slackChannel}
+          />
+        )}
+        {session?.user && aiEnabled && (
+          <QueueBriefWidget
+            slug={instance.slug}
+            slackChannel={slackChannel}
+            tickets={tickets}
+          />
+        )}
+        {/* Low traffic instances show the whole queue, claimed or not. */}
+        <TicketsWidget
+          tickets={tickets}
+          slackChannel={slackChannel}
+          unassigned={!lowTraffic}
+          slug={instance.slug}
+        />
+        {session?.user && (
+          <AssignedTicketsWidget
+            slackId={slackId}
+            tickets={tickets}
+            slackChannel={slackChannel}
+          />
+        )}
       </div>
     </TicketPeekProvider>
+  );
+}
+
+/** Open escalations whose ticket is still open; closed ones drop off. */
+async function openEscalations(instanceId: string, tickets: TicketType[]) {
+  const openIds = new Set(tickets.map((t) => t.id));
+  return (await getOpenEscalations(instanceId)).filter((e) =>
+    openIds.has(e.ticketId),
   );
 }
 
 function TicketsSectionFallback() {
   return (
     <>
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 grid-cols-1 gap-4 py-2 min-h-66">
-        <TicketWidget ticketWidgetType={"oldest"} isLoading />
-        <TicketWidget ticketWidgetType={"checkup"} isLoading />
-        <SurveyWidget />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-2">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-32" />
+        ))}
       </div>
-
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 gap-4 py-2">
-        <div className="col-span-3 flex flex-col gap-4">
-          <AssignedTicketsWidget />
-          <TicketsWidget unassigned={true} />
-        </div>
+      <div className="flex flex-col gap-4 py-2">
+        <TicketsWidget unassigned={true} />
       </div>
     </>
   );

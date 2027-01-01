@@ -17,6 +17,7 @@ import {
   marmalade_key,
   nephthys_host,
   nephthys_key,
+  ticket_escalation,
 } from "./instance-schema";
 
 export const relations = defineRelations(
@@ -36,6 +37,7 @@ export const relations = defineRelations(
     marmalade_key,
     nephthys_key,
     ai_settings,
+    ticket_escalation,
   },
   (r) => ({
     // auth-schema.ts
@@ -123,6 +125,16 @@ export const relations = defineRelations(
     },
     ai_settings: {
       user: r.one.user({ from: r.ai_settings.userId, to: r.user.id }),
+    },
+    ticket_escalation: {
+      instance: r.one.instance({
+        from: r.ticket_escalation.instanceId,
+        to: r.instance.id,
+      }),
+      escalatedByUser: r.one.user({
+        from: r.ticket_escalation.escalatedBy,
+        to: r.user.id,
+      }),
     },
   }),
 );

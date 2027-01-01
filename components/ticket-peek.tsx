@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  Flag,
   KeyRound,
   Loader,
   RotateCcw,
@@ -18,7 +19,9 @@ import {
   useEffect,
   useMemo,
   useState,
+  useTransition,
 } from "react";
+import { escalateTicket } from "@/app/actions/escalations";
 import { authClient } from "@/lib/auth-client";
 import {
   KEYS_CHANGED_EVENT,
@@ -41,6 +44,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import { Textarea } from "./ui/textarea";
+import { toast } from "./ui/toast";
 
 /** What the server knows about the viewer on this instance. */
 export type PeekViewer = {
@@ -181,6 +186,19 @@ function PeekBody({
             {ticket.assigned_to && (
               <Person user={ticket.assigned_to} prefix="Assigned to" />
             )}
+            {ticket.activity && (
+              <span>
+                Last reply by{" "}
+                <span className="text-foreground">
+                  {ticket.activity.by === "user"
+                    ? "the user"
+                    : ticket.activity.by === "helper"
+                      ? "a helper"
+                      : "the bot only"}
+                </span>
+                , {age(ticket.activity.at)}
+              </span>
+            )}
           </span>
         </DialogDescription>
       </DialogHeader>
@@ -200,6 +218,9 @@ function PeekBody({
       )}
 
       <div className="flex flex-row flex-wrap justify-end gap-2 border-t pt-4">
+        {isMember(viewer.access) && ticket.status !== "CLOSED" && (
+          <EscalateButton ticket={ticket} slug={viewer.slug} />
+        )}
         <Button
           size="lg"
           onClick={() => OpenSlackLink(threadLink, deepLinking)}
@@ -209,6 +230,63 @@ function PeekBody({
         </Button>
       </div>
     </>
+  );
+}
+
+function isMember(access: TicketAccess) {
+  return access !== "signed-out" && access !== "not-member";
+}
+
+/** Hands the ticket up a tier (e.g. Stardance T2) so it isn't lost. */
+function EscalateButton({ ticket, slug }: { ticket: Ticket; slug: string }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [pending, startTransition] = useTransition();
+  const router = useRouter();
+
+  if (!open)
+    return (
+      <Button size="lg" variant="outline" onClick={() => setOpen(true)}>
+        <Flag /> ESCALATE
+      </Button>
+    );
+
+  function submit() {
+    startTransition(async () => {
+      const res = await escalateTicket(slug, ticket.id, note);
+      if (!res.ok) {
+        toast.add({ title: "Couldn't escalate", description: res.message });
+        return;
+      }
+      toast.add({
+        title: "Escalated",
+        description: `#${ticket.id} is on the dashboard's Escalated list until someone resolves it.`,
+      });
+      setOpen(false);
+      setNote("");
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <Textarea
+        autoFocus
+        value={note}
+        maxLength={500}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="What does the next tier need to know? (optional)"
+        aria-label="Escalation note"
+      />
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+        <Button onClick={submit} disabled={pending}>
+          <Flag /> {pending ? "Escalating…" : "Escalate"}
+        </Button>
+      </div>
+    </div>
   );
 }
 

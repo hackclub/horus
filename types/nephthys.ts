@@ -29,6 +29,17 @@ export type Ticket = {
   closed_at: string | null;
   message_ts: string;
   description?: string;
+  /** Latest human reply in the Slack thread, filled in by Horus (see lib/slack-activity). */
+  activity?: TicketActivity;
+};
+
+/**
+ * Who spoke last in a ticket's thread. `user` is the person who opened it,
+ * `helper` anyone else, `bot` means only bots (the welcome message) replied.
+ */
+export type TicketActivity = {
+  at: string;
+  by: "user" | "helper" | "bot";
 };
 
 export type TimeDurations =

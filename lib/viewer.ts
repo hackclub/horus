@@ -143,3 +143,33 @@ export async function loadViewerTickets(
     return toErrorResponse(context, error);
   }
 }
+
+export type Escalation = {
+  id: string;
+  ticketId: number;
+  messageTs: string;
+  title: string | null;
+  note: string | null;
+  escalatedBy: string | null;
+  createdAt: string;
+};
+
+/** Open escalations on an instance. Only call this for its members. */
+export async function getOpenEscalations(
+  instanceId: string,
+): Promise<Escalation[]> {
+  const rows = await db.query.ticket_escalation.findMany({
+    where: { instanceId, resolvedAt: { isNull: true } },
+    with: { escalatedByUser: { columns: { name: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    ticketId: r.ticketId,
+    messageTs: r.messageTs,
+    title: r.title,
+    note: r.note,
+    escalatedBy: r.escalatedByUser?.name ?? null,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}

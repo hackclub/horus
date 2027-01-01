@@ -1,4 +1,12 @@
-import { boolean, pgTable, text, timestamp, unique } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+} from "drizzle-orm/pg-core";
 import { organization, user } from "./auth-schema";
 
 export const instance = pgTable("instance", {
@@ -98,3 +106,29 @@ export const ai_settings = pgTable("ai_settings", {
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
 });
+
+// A helper flagging a ticket for the next tier (e.g. Stardance T2 / HQ) so
+// it doesn't get lost. Horus-only: nothing is written to Nephthys or Slack.
+// Resolved when someone marks it done, or ignored once the ticket closes.
+export const ticket_escalation = pgTable(
+  "ticket_escalation",
+  {
+    id: text("id").primaryKey(),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => instance.id, { onDelete: "cascade" }),
+    ticketId: integer("ticket_id").notNull(),
+    messageTs: text("message_ts").notNull(),
+    title: text("title"),
+    note: text("note"),
+    escalatedBy: text("escalated_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    resolvedBy: text("resolved_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    resolvedAt: timestamp("resolved_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("ticket_escalation_instance_idx").on(t.instanceId)],
+);

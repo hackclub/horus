@@ -5,17 +5,27 @@ import {
   useClientDataSource,
 } from "@1771technologies/lytenyte-core";
 import type { CellRendererParams } from "@1771technologies/lytenyte-core/types";
-import { ArrowUpRight, Eye, MailWarning, Search } from "lucide-react";
+import { ArrowUpRight, Eye, MailWarning, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { getCachetUsers } from "@/app/actions/cachet";
 import { LyteNyte } from "@/components/lytenyte-core";
 import { authClient } from "@/lib/auth-client";
-import { ticketDisplayTitle, ticketMatches, ticketStatus } from "@/lib/tickets";
+import {
+  categoryCounts,
+  categoryLabel,
+  idleDays,
+  isNewTicket,
+  ticketCategory,
+  ticketDisplayTitle,
+  ticketMatches,
+  ticketStatus,
+} from "@/lib/tickets";
 import useWindowDimensions from "@/lib/use-window-dimensions";
 import { cn, relativeTime, SlackMessageLink } from "@/lib/utils";
 import type { CachetUser } from "@/types/cachet";
 import type { Ticket } from "@/types/nephthys";
 import { useTicketPeek } from "./ticket-peek";
+import { QUEUE_PRESET_EVENT, type QueuePreset, useGroups } from "./triage";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -57,10 +67,13 @@ function TicketTable({
   tickets,
   slackChannel,
   deepLinking,
+  showStatus = true,
 }: {
   tickets?: Ticket[];
   slackChannel?: string | null;
   deepLinking: boolean | undefined;
+  /** The unclaimed queue is all "Waiting"; show the category there instead. */
+  showStatus?: boolean;
 }) {
   const ticketsData = useClientDataSource<Ticket>({
     data: tickets || [],
@@ -114,12 +127,19 @@ function TicketTable({
         );
       },
     },
-    {
-      id: "status",
-      name: "Status",
-      width: 125,
-      cellRenderer: StatusCellRenderer,
-    },
+    showStatus
+      ? {
+          id: "status",
+          name: "Status",
+          width: 125,
+          cellRenderer: StatusCellRenderer,
+        }
+      : {
+          id: "category",
+          name: "Category",
+          width: 150,
+          cellRenderer: CategoryCellRenderer,
+        },
     {
       id: "opened_by",
       name: "Opened By",
@@ -250,14 +270,18 @@ export function TicketsWidget({
   tickets,
   slackChannel,
   unassigned = false,
+  slug,
 }: {
   tickets?: Ticket[];
   slackChannel?: string | null;
   unassigned?: boolean;
+  slug?: string;
 }) {
   const { data: session } = authClient.useSession();
   const [sortBy, setSortBy] = useState<string>("created_at");
   const [query, setQuery] = useState("");
+  const [preset, setPreset] = useState<QueuePreset>("all");
+  const [groups, setGroups] = useGroups(slug);
   const unassignedTickets = useMemo(
     () =>
       (unassigned
@@ -265,6 +289,20 @@ export function TicketsWidget({
         : tickets) || [],
     [tickets, unassigned],
   );
+
+  // The triage strip above asks for "new" / "over a week" views.
+  useEffect(() => {
+    const onPreset = (e: Event) => setPreset((e as CustomEvent).detail);
+    window.addEventListener(QUEUE_PRESET_EVENT, onPreset);
+    return () => window.removeEventListener(QUEUE_PRESET_EVENT, onPreset);
+  }, []);
+
+  const categories = useMemo(
+    () => categoryCounts(unassignedTickets),
+    [unassignedTickets],
+  );
+  // Groups saved for categories this queue no longer has don't filter.
+  const activeGroups = groups.filter((g) => categories.some(([c]) => c === g));
 
   const sortByOptions = [
     {
@@ -279,8 +317,17 @@ export function TicketsWidget({
 
   const filteredTickets = useMemo(() => {
     // Copy first: sort() is in place and these arrays come from props.
-    const matching = unassignedTickets.filter((ticket) =>
-      ticketMatches(ticket, query),
+    // Only presets need the clock; the default view stays prerenderable.
+    const now = preset === "all" ? 0 : Date.now();
+    const matching = unassignedTickets.filter(
+      (ticket) =>
+        ticketMatches(ticket, query) &&
+        (preset === "all" ||
+          (preset === "new"
+            ? isNewTicket(ticket, now)
+            : idleDays(ticket, now) > 7)) &&
+        (activeGroups.length === 0 ||
+          activeGroups.includes(ticketCategory(ticket) ?? "")),
     );
     switch (sortBy) {
       case "created_at":
@@ -311,20 +358,21 @@ export function TicketsWidget({
       default:
         return matching;
     }
-  }, [unassignedTickets, sortBy, query]);
+  }, [unassignedTickets, sortBy, query, preset, activeGroups]);
+  const narrowed = filteredTickets.length !== unassignedTickets.length;
 
   return (
-    <Card>
+    <Card id="queue" className="scroll-mt-4">
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
           <h1 className="text-lg">
-            {unassigned ? "Unassigned queue" : "Ticket queue"}
+            {unassigned ? "Unclaimed queue" : "Ticket queue"}
           </h1>
           <div className="flex flex-row flex-wrap gap-2 mt-2">
             <Button
               onClick={() =>
                 OpenRandomTicket(
-                  unassignedTickets,
+                  filteredTickets,
                   slackChannel,
                   session?.preferences?.isSlackDeeplinkingEnabled,
                 )
@@ -352,7 +400,7 @@ export function TicketsWidget({
           <Badge
             variant={unassignedTickets.length > 50 ? "destructive" : "default"}
           >
-            {query
+            {narrowed
               ? `${filteredTickets.length} of ${unassignedTickets.length}`
               : unassignedTickets.length}{" "}
             Tickets
@@ -379,15 +427,93 @@ export function TicketsWidget({
           </Select>
         </div>
       </CardHeader>
+      {(categories.length > 0 || preset !== "all") && (
+        <CardContent className="flex flex-col gap-2">
+          {preset !== "all" && (
+            <div>
+              <Chip active onClick={() => setPreset("all")}>
+                {preset === "new" ? "New today" : "Waiting over a week"}
+                <X size={12} />
+              </Chip>
+            </div>
+          )}
+          {categories.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground mr-1">
+                Your groups
+              </span>
+              <Chip
+                active={activeGroups.length === 0}
+                onClick={() => setGroups([])}
+              >
+                All
+              </Chip>
+              {categories.map(([category, count]) => (
+                <Chip
+                  key={category}
+                  active={activeGroups.includes(category)}
+                  onClick={() =>
+                    setGroups(
+                      activeGroups.includes(category)
+                        ? activeGroups.filter((g) => g !== category)
+                        : [...activeGroups, category],
+                    )
+                  }
+                >
+                  {categoryLabel(category)}
+                  <span className="tabular-nums opacity-70">{count}</span>
+                </Chip>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      )}
       {/* ph-no-capture: rows can carry Slack message text (see ticket-peek) */}
       <CardContent className="h-125 ph-no-capture">
         <TicketTable
           tickets={filteredTickets}
           slackChannel={slackChannel}
           deepLinking={session?.preferences?.isSlackDeeplinkingEnabled}
+          showStatus={!unassigned}
         />
       </CardContent>
     </Card>
+  );
+}
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1.5 border px-2.5 py-1 text-xs",
+        active
+          ? "border-primary bg-primary/10 text-primary"
+          : "text-muted-foreground hover:text-foreground hover:border-foreground/30",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function CategoryCellRenderer({ api, row }: CellRendererParams<Spec>) {
+  if (!api.rowIsLeaf(row) || !row.data) return;
+  const category = ticketCategory(row.data);
+  return category ? (
+    <Badge variant="outline">{categoryLabel(category)}</Badge>
+  ) : (
+    <span className="text-muted-foreground">–</span>
   );
 }
 

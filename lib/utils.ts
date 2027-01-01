@@ -23,17 +23,6 @@ export function greet(name: string | undefined | null): string {
   return greeting;
 }
 
-const CaughtUpTexts = [
-  "You're all caught up!",
-  "Keep it up!",
-  "Nothing new yet!",
-];
-
-export function caughtUpText() {
-  const randomIndex = Math.floor(Math.random() * CaughtUpTexts.length);
-  return CaughtUpTexts[randomIndex];
-}
-
 const minute = 60,
   hour = minute * 60,
   day = hour * 24;
