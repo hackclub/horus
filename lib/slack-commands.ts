@@ -14,6 +14,8 @@ import {
 // and only members of an instance can act on it, same as the dashboard.
 
 export const ESCALATE_CALLBACK = "horus_escalate";
+/** The "Escalate with Horus" message shortcut (Connect to apps menu). */
+export const ESCALATE_MESSAGE_SHORTCUT = "horus_escalate_message";
 const SLACK_OPTION_LIMIT = 100;
 
 export type HorusSlackUser = { id: string; slack_id: string; name: string };
@@ -103,14 +105,19 @@ export function parseEscalateArgs(args: string[]) {
   return { slug, ticket };
 }
 
+/** The open ticket whose thread starts at `ts`, if any. */
+export async function openTicketByTs(instance: InstanceRef, ts: string) {
+  const open = await getTickets(instance.host, { status: "OPEN,IN_PROGRESS" });
+  return open.find((t) => t.message_ts === ts) ?? null;
+}
+
 /** Ticket ID for a ref; thread links are matched against the open queue. */
 export async function resolveTicketRef(
   instance: InstanceRef,
   ref: TicketRef,
 ): Promise<number | null> {
   if ("id" in ref) return ref.id;
-  const open = await getTickets(instance.host, { status: "OPEN,IN_PROGRESS" });
-  return open.find((t) => t.message_ts === ref.ts)?.id ?? null;
+  return (await openTicketByTs(instance, ref.ts))?.id ?? null;
 }
 
 /** Carried through the modal, so the submission knows what it's about. */
@@ -118,11 +125,15 @@ export type EscalateMetadata = { slug: string; responseUrl: string | null };
 
 const plain = (text: string) => ({ type: "plain_text", text, emoji: true });
 
-/** The same fields as the dashboard's Escalate form, as a Slack modal. */
+/**
+ * The same fields as the dashboard's Escalate form, as a Slack modal.
+ * `found` is a line about the ticket a shortcut was run on.
+ */
 export async function escalateModal(
   instance: InstanceRef,
   ticket: string,
   metadata: EscalateMetadata,
+  found?: string,
 ) {
   const targets: EscalationTarget[] = instance.escalationChannel
     ? await getEscalationTargets(instance.organizationId)
@@ -136,6 +147,9 @@ export async function escalateModal(
     submit: plain("Escalate"),
     close: plain("Cancel"),
     blocks: [
+      ...(found
+        ? [{ type: "section", text: { type: "mrkdwn", text: found } }]
+        : []),
       {
         type: "context",
         elements: [
