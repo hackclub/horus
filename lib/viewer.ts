@@ -18,6 +18,7 @@ export type InstanceRef = {
   slug: string;
   host: string;
   slackChannel: string;
+  escalationChannel: string | null;
 };
 
 export async function getInstanceBySlug(
@@ -37,6 +38,7 @@ export async function getInstanceBySlug(
     slug: org.slug,
     host: org.instance.nephthys_host.host,
     slackChannel: org.instance.nephthys_host.slackChannel,
+    escalationChannel: org.instance.nephthys_host.escalationChannel,
   };
 }
 
@@ -151,8 +153,35 @@ export type Escalation = {
   title: string | null;
   note: string | null;
   escalatedBy: string | null;
+  assignedTo: string | null;
+  /** The post in the escalation channel, when there is one. */
+  slack: { channel: string; ts: string } | null;
   createdAt: string;
 };
+
+/** Someone a ticket can be escalated to: any member of the instance. */
+export type EscalationTarget = {
+  userId: string;
+  name: string;
+  slackId: string;
+};
+
+/** Members of an instance, by name. Only call this for its members. */
+export async function getEscalationTargets(
+  organizationId: string,
+): Promise<EscalationTarget[]> {
+  const members = await db.query.member.findMany({
+    where: { organizationId },
+    with: { user: { columns: { id: true, name: true, slack_id: true } } },
+  });
+  return members
+    .flatMap((m) =>
+      m.user
+        ? [{ userId: m.user.id, name: m.user.name, slackId: m.user.slack_id }]
+        : [],
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /** Open escalations on an instance. Only call this for its members. */
 export async function getOpenEscalations(
@@ -160,7 +189,10 @@ export async function getOpenEscalations(
 ): Promise<Escalation[]> {
   const rows = await db.query.ticket_escalation.findMany({
     where: { instanceId, resolvedAt: { isNull: true } },
-    with: { escalatedByUser: { columns: { name: true } } },
+    with: {
+      escalatedByUser: { columns: { name: true } },
+      assignedToUser: { columns: { name: true } },
+    },
     orderBy: { createdAt: "asc" },
   });
   return rows.map((r) => ({
@@ -170,6 +202,11 @@ export async function getOpenEscalations(
     title: r.title,
     note: r.note,
     escalatedBy: r.escalatedByUser?.name ?? null,
+    assignedTo: r.assignedToUser?.name ?? null,
+    slack:
+      r.slackChannel && r.slackTs
+        ? { channel: r.slackChannel, ts: r.slackTs }
+        : null,
     createdAt: r.createdAt.toISOString(),
   }));
 }

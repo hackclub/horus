@@ -30,6 +30,9 @@ export const nephthys_host = pgTable("nephthys_host", {
     .unique(),
   host: text("host").notNull(),
   slackChannel: text("slack_channel").notNull(),
+  // Where escalations get posted (and the picked person pinged). Unset means
+  // escalations stay on the dashboard only.
+  escalationChannel: text("escalation_channel"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
@@ -108,7 +111,8 @@ export const ai_settings = pgTable("ai_settings", {
 });
 
 // A helper flagging a ticket for the next tier (e.g. Stardance T2 / HQ) so
-// it doesn't get lost. Horus-only: nothing is written to Nephthys or Slack.
+// it doesn't get lost. Nothing is written to Nephthys; when the instance has
+// an escalation channel, Horus posts there and pings the assignee.
 // Resolved when someone marks it done, or ignored once the ticket closes.
 export const ticket_escalation = pgTable(
   "ticket_escalation",
@@ -124,6 +128,12 @@ export const ticket_escalation = pgTable(
     escalatedBy: text("escalated_by").references(() => user.id, {
       onDelete: "set null",
     }),
+    assignedTo: text("assigned_to").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    // The Slack post about it, so resolving can reply in that thread.
+    slackChannel: text("slack_channel"),
+    slackTs: text("slack_ts"),
     resolvedBy: text("resolved_by").references(() => user.id, {
       onDelete: "set null",
     }),

@@ -1,6 +1,7 @@
 import type { Ticket, TicketActivity } from "@/types/nephthys";
 import { describeError } from "./errors";
 import { redis } from "./redis";
+import { SlackRateLimited, slack } from "./slack";
 
 // Nephthys has no "last reply" field, so Horus reads it from Slack: one
 // paginated conversations.history over the channel gives every thread's
@@ -8,10 +9,13 @@ import { redis } from "./redis";
 // latest reply changed since the last sync (to learn who wrote it).
 // Only timestamps and "user / helper / bot" are stored, never message text.
 
-const SLACK_API = "https://slack.com/api";
 const HISTORY_PAGE = 999;
-/** Reply lookups per instance per run; the rest catch up on later runs. */
-const MAX_REPLY_LOOKUPS = 80;
+/**
+ * Reply lookups per instance per run; the rest catch up on later runs.
+ * 200 takes about a minute, well inside the cron script's 300s timeout, and
+ * a 429 ends the run early instead of failing it.
+ */
+const MAX_REPLY_LOOKUPS = 200;
 const LOOKUP_CONCURRENCY = 4;
 
 type StoredThread = { latestReply: string } & TicketActivity;
@@ -29,30 +33,9 @@ type SlackMessage = {
   latest_reply?: string;
 };
 
-class SlackRateLimited extends Error {}
-
 const keyFor = (instanceId: string) => `ticketActivity:${instanceId}`;
 const tsToIso = (ts: string) =>
   new Date(Number.parseFloat(ts) * 1000).toISOString();
-
-async function slack<T>(
-  method: string,
-  params: Record<string, string | number | boolean | undefined>,
-  token: string,
-): Promise<T> {
-  const query = new URLSearchParams();
-  for (const [k, v] of Object.entries(params))
-    if (v !== undefined) query.set(k, String(v));
-  const res = await fetch(`${SLACK_API}/${method}?${query}`, {
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(15_000),
-    cache: "no-store",
-  });
-  if (res.status === 429) throw new SlackRateLimited(method);
-  const body = (await res.json()) as { ok: boolean; error?: string } & T;
-  if (!body.ok) throw new Error(`slack ${method}: ${body.error}`);
-  return body;
-}
 
 /** Who wrote a reply, relative to the ticket's opener. */
 export function replyAuthor(

@@ -34,6 +34,7 @@ import { isErrorResponse, unwrap } from "@/lib/errors";
 import { readActivity, withActivity } from "@/lib/slack-activity";
 import { hasAiKey } from "@/lib/user-keys";
 import {
+  getEscalationTargets,
   getInstanceBySlug,
   getOpenEscalations,
   loadViewerTickets,
@@ -199,9 +200,16 @@ async function TicketsSection({
   const slackId = session?.user?.slack_id;
   const member = access !== "signed-out" && access !== "not-member";
   // Escalation notes are for the instance's own helpers only.
-  const escalations = member
-    ? await openEscalations(instance.instanceId, tickets)
-    : undefined;
+  const [escalations, escalationTargets] = member
+    ? await Promise.all([
+        openEscalations(instance.instanceId, tickets),
+        // Picking someone only means something when there's a channel to
+        // ping them in.
+        instance.escalationChannel
+          ? getEscalationTargets(instance.organizationId)
+          : null,
+      ])
+    : [undefined, null];
 
   const lowTraffic =
     session?.preferences?.lowTrafficHosts?.includes(selectedHost) ?? false;
@@ -217,6 +225,7 @@ async function TicketsSection({
         access,
         canManageKey,
         aiEnabled,
+        escalationTargets,
       }}
     >
       {/* What needs me, in the order a helper scans: counts, my claims,
