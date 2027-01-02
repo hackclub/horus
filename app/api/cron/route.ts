@@ -1,8 +1,9 @@
 import { headers } from "next/headers";
 import { GetInstances } from "@/app/actions/instance";
 import { describeError, isErrorResponse } from "@/lib/errors";
-import { fetchNephthys } from "@/lib/nephthys";
+import { fetchNephthys, getTickets } from "@/lib/nephthys";
 import { redis } from "@/lib/redis";
+import { syncTicketActivity } from "@/lib/slack-activity";
 import type { RedisInstanceStats } from "@/types/instances";
 import type { Stats } from "@/types/nephthys";
 
@@ -110,6 +111,8 @@ export async function POST() {
     );
   }
 
+  const activity = await syncAllActivity(instances);
+
   if (failures.length > 0) {
     console.error(
       `[cron] ${failures.length}/${instances.length} instances failed`,
@@ -132,9 +135,55 @@ export async function POST() {
       succeeded,
       failed: failures.length,
       failures,
+      activity,
     },
     { status },
   );
+}
+
+/**
+ * Who replied last in each open ticket's Slack thread, for the dashboard's
+ * bump and "waiting on" signals. Needs SLACK_BOT_TOKEN (channels:history,
+ * and the bot in each support channel); skipped without it. Failures here
+ * never fail the stats run.
+ */
+async function syncAllActivity(
+  instances: {
+    name: string;
+    instanceId: string;
+    slackChannel: string | null;
+    nephthysHostname: string | null;
+  }[],
+) {
+  const token = process.env.SLACK_BOT_TOKEN;
+  if (!token) return "skipped: SLACK_BOT_TOKEN not set";
+
+  const results = await Promise.all(
+    instances.map(async (instance) => {
+      if (!instance.slackChannel || !instance.nephthysHostname)
+        return { instance: instance.name, skipped: true };
+      try {
+        const tickets = await getTickets(
+          instance.nephthysHostname,
+          { status: "OPEN,IN_PROGRESS" },
+          true,
+        );
+        return {
+          instance: instance.name,
+          ...(await syncTicketActivity({
+            instanceId: instance.instanceId,
+            channel: instance.slackChannel,
+            tickets,
+            token,
+          })),
+        };
+      } catch (error) {
+        console.error(`[cron] ${instance.name} activity sync failed`, error);
+        return { instance: instance.name, error: describeError(error) };
+      }
+    }),
+  );
+  return results;
 }
 
 async function readPreviousStats(): Promise<RedisInstanceStats> {
