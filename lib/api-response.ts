@@ -1,5 +1,5 @@
 import type { ErrorCode, ErrorResponse } from "@/types/error";
-import { AiError } from "./hackclub-ai";
+import { AiError, type StreamEvent } from "./hackclub-ai";
 
 export function jsonError(
   error: ErrorCode,
@@ -72,4 +72,61 @@ export async function readJsonBody(
   } catch {
     return null;
   }
+}
+
+/**
+ * Streams model output as NDJSON: `{"type":"text","text":…}` chunks, then
+ * `{"type":"done","truncated":bool}`, or `{"type":"error","message":…}` if
+ * the stream breaks midway.
+ */
+export function ndjsonStream(
+  events: AsyncGenerator<StreamEvent>,
+  request: Request,
+  context: string,
+): Response {
+  const encoder = new TextEncoder();
+  const line = (value: object) => encoder.encode(`${JSON.stringify(value)}\n`);
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await events.next();
+        if (done) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(line(value));
+        if (value.type === "done") {
+          controller.close();
+          // Release the upstream connection now rather than on timeout.
+          await events.return(undefined);
+        }
+      } catch (error) {
+        // The helper pressed Stop or closed the tab: nobody is listening.
+        if (request.signal.aborted) return;
+        if (!(error instanceof AiError)) console.error(`[${context}]`, error);
+        controller.enqueue(
+          line({
+            type: "error",
+            message:
+              error instanceof AiError
+                ? error.message
+                : "The answer stream broke off.",
+          }),
+        );
+        controller.close();
+      }
+    },
+    async cancel() {
+      await events.return(undefined);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
+    },
+  });
 }

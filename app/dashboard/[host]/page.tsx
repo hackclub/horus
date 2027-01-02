@@ -7,6 +7,7 @@ import {
   fetchNephthysTicketsTTR,
 } from "@/app/actions/nephthys";
 import ErrorFallback from "@/app/error-boundary";
+import { AskHorusWidget } from "@/components/ask-horus";
 import DashboardHeader from "@/components/dashboard-header";
 import { Footer } from "@/components/footer";
 import { HelperLeaderboardWidget } from "@/components/helper-leaderboard";
@@ -264,6 +265,9 @@ async function TicketsSection({
             slug={instance.slug}
             slackChannel={slackChannel}
           />
+        )}
+        {session?.user && aiEnabled && (
+          <AskHorusWidget slug={instance.slug} tickets={tickets} />
         )}
         {session?.user && aiEnabled && (
           <QueueBriefWidget
