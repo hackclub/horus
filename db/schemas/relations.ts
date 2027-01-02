@@ -135,6 +135,10 @@ export const relations = defineRelations(
         from: r.ticket_escalation.escalatedBy,
         to: r.user.id,
       }),
+      assignedToUser: r.one.user({
+        from: r.ticket_escalation.assignedTo,
+        to: r.user.id,
+      }),
     },
   }),
 );

@@ -3,16 +3,12 @@ import {
   aiErrorResponse,
   isSameOrigin,
   jsonError,
+  ndjsonStream,
   readJsonBody,
 } from "@/lib/api-response";
 import { auth } from "@/lib/auth";
 import { toErrorResponse, UpstreamError } from "@/lib/errors";
-import {
-  AiError,
-  budgetFor,
-  chatStream,
-  type StreamEvent,
-} from "@/lib/hackclub-ai";
+import { budgetFor, chatStream, type StreamEvent } from "@/lib/hackclub-ai";
 import { getTicket, isInvalidApiKeyError } from "@/lib/nephthys";
 import { getAiConfig } from "@/lib/user-keys";
 import { getInstanceBySlug, resolveViewerKey } from "@/lib/viewer";
@@ -23,9 +19,7 @@ export const maxDuration = 60;
 const SUMMARY_MAX_TOKENS = 1_200;
 
 /**
- * Streams an AI summary of one ticket as NDJSON:
- * `{"type":"text","text":…}` chunks, then `{"type":"done","truncated":bool}`,
- * or `{"type":"error","message":…}` if the stream breaks midway.
+ * Streams an AI summary of one ticket as NDJSON (see ndjsonStream).
  *
  * The client only sends a ticket id. The message itself is fetched here with
  * the instance's Nephthys key (members only), so this can't be used as a
@@ -122,49 +116,5 @@ export async function POST(request: Request) {
     return aiErrorResponse(error, "ai ticket");
   }
 
-  const encoder = new TextEncoder();
-  const line = (value: object) => encoder.encode(`${JSON.stringify(value)}\n`);
-
-  const stream = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const { value, done } = await events.next();
-        if (done) {
-          controller.close();
-          return;
-        }
-        controller.enqueue(line(value));
-        if (value.type === "done") {
-          controller.close();
-          // Release the upstream connection now rather than on timeout.
-          await events.return(undefined);
-        }
-      } catch (error) {
-        // The helper pressed Stop or closed the tab: nobody is listening.
-        if (request.signal.aborted) return;
-        if (!(error instanceof AiError)) console.error("[ai ticket]", error);
-        controller.enqueue(
-          line({
-            type: "error",
-            message:
-              error instanceof AiError
-                ? error.message
-                : "The answer stream broke off.",
-          }),
-        );
-        controller.close();
-      }
-    },
-    async cancel() {
-      await events.return(undefined);
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "content-type": "application/x-ndjson; charset=utf-8",
-      "cache-control": "no-store",
-      "x-accel-buffering": "no",
-    },
-  });
+  return ndjsonStream(events, request, "ai ticket");
 }

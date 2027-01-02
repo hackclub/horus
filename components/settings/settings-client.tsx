@@ -606,6 +606,7 @@ function NephthysForm({
             updateNephthys({
               host: String(f.get("host")),
               slackChannel: String(f.get("slackChannel")),
+              escalationChannel: String(f.get("escalationChannel") ?? ""),
             }),
           onSaved,
         );
@@ -620,6 +621,24 @@ function NephthysForm({
           defaultValue={nephthys.slackChannel}
           disabled={!canWrite}
         />
+      </div>
+      <div>
+        <SettingLabel
+          htmlFor="nephthys-escalation-channel"
+          label="Escalation Channel"
+        />
+        <Input
+          id="nephthys-escalation-channel"
+          name="escalationChannel"
+          placeholder="Optional channel ID, e.g. C0123ABCD"
+          defaultValue={nephthys.escalationChannel}
+          disabled={!canWrite}
+        />
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          Escalations get posted here, pinging whoever the helper picks. The
+          Horus bot has to be in the channel. Leave blank to keep escalations on
+          the dashboard only.
+        </p>
       </div>
       <div>
         <SettingLabel htmlFor="nephthys-host-url" label="Nephthys Host URL" />

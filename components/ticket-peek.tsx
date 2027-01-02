@@ -31,7 +31,7 @@ import {
 import { ticketDisplayTitle, ticketStatus } from "@/lib/tickets";
 import { useAiSummary } from "@/lib/use-ai-summary";
 import { cn, OpenSlackLink, relativeTime, SlackMessageLink } from "@/lib/utils";
-import type { TicketAccess } from "@/lib/viewer";
+import type { EscalationTarget, TicketAccess } from "@/lib/viewer";
 import type { Ticket } from "@/types/nephthys";
 import { SlackText } from "./slack-text";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
@@ -44,6 +44,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./ui/select";
 import { Textarea } from "./ui/textarea";
 import { toast } from "./ui/toast";
 
@@ -56,6 +63,8 @@ export type PeekViewer = {
   /** Instance admin: may add or replace the Nephthys key in Settings. */
   canManageKey: boolean;
   aiEnabled: boolean;
+  /** Who an escalation can ping; null when the instance has no escalation channel. */
+  escalationTargets?: EscalationTarget[] | null;
 };
 
 type PeekContextValue = {
@@ -219,7 +228,11 @@ function PeekBody({
 
       <div className="flex flex-row flex-wrap justify-end gap-2 border-t pt-4">
         {isMember(viewer.access) && ticket.status !== "CLOSED" && (
-          <EscalateButton ticket={ticket} slug={viewer.slug} />
+          <EscalateButton
+            ticket={ticket}
+            slug={viewer.slug}
+            targets={viewer.escalationTargets ?? null}
+          />
         )}
         <Button
           size="lg"
@@ -237,10 +250,22 @@ function isMember(access: TicketAccess) {
   return access !== "signed-out" && access !== "not-member";
 }
 
-/** Hands the ticket up a tier (e.g. Stardance T2) so it isn't lost. */
-function EscalateButton({ ticket, slug }: { ticket: Ticket; slug: string }) {
+/**
+ * Hands the ticket up a tier (e.g. Stardance T2) so it isn't lost. With an
+ * escalation channel, Horus also posts it there and pings the picked person.
+ */
+function EscalateButton({
+  ticket,
+  slug,
+  targets,
+}: {
+  ticket: Ticket;
+  slug: string;
+  targets: EscalationTarget[] | null;
+}) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [assignee, setAssignee] = useState("");
   const [pending, startTransition] = useTransition();
   const router = useRouter();
 
@@ -251,25 +276,64 @@ function EscalateButton({ ticket, slug }: { ticket: Ticket; slug: string }) {
       </Button>
     );
 
+  const picked = targets?.find((t) => t.userId === assignee);
+
   function submit() {
     startTransition(async () => {
-      const res = await escalateTicket(slug, ticket.id, note);
+      const res = await escalateTicket(slug, ticket.id, note, assignee || null);
       if (!res.ok) {
         toast.add({ title: "Couldn't escalate", description: res.message });
         return;
       }
       toast.add({
-        title: "Escalated",
-        description: `#${ticket.id} is on the dashboard's Escalated list until someone resolves it.`,
+        title: res.warning ? "Escalated, Slack failed" : "Escalated",
+        description:
+          res.warning ??
+          (targets
+            ? `Posted #${ticket.id} to the escalation channel${picked ? ` and pinged ${picked.name}` : ""}.`
+            : `#${ticket.id} is on the dashboard's Escalated list until someone resolves it.`),
       });
       setOpen(false);
       setNote("");
+      setAssignee("");
       router.refresh();
     });
   }
 
+  const items = [
+    { value: "", label: "Nobody, just post it" },
+    ...(targets ?? []).map((t) => ({ value: t.userId, label: t.name })),
+  ];
+
   return (
     <div className="flex w-full flex-col gap-2">
+      {targets && (
+        <Select
+          items={items}
+          value={assignee}
+          onValueChange={(value) => setAssignee(value || "")}
+        >
+          <SelectTrigger className="w-full" aria-label="Ping someone">
+            {picked && (
+              <Avatar className="size-4">
+                <AvatarImage
+                  src={`https://cachet.hackclub.com/users/${picked.slackId}/r`}
+                />
+                <AvatarFallback>{picked.name.charAt(0)}</AvatarFallback>
+              </Avatar>
+            )}
+            <span className="text-muted-foreground">Ping</span>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
       <Textarea
         autoFocus
         value={note}
@@ -278,7 +342,12 @@ function EscalateButton({ ticket, slug }: { ticket: Ticket; slug: string }) {
         placeholder="What does the next tier need to know? (optional)"
         aria-label="Escalation note"
       />
-      <div className="flex justify-end gap-2">
+      <div className="flex items-center justify-end gap-2">
+        {targets && (
+          <p className="mr-auto text-xs text-muted-foreground">
+            Posts the thread link to the escalation channel.
+          </p>
+        )}
         <Button variant="ghost" onClick={() => setOpen(false)}>
           Cancel
         </Button>

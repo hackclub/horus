@@ -680,6 +680,31 @@ export function EscalationsCard({
                       escalated {shortAge(age)} ago
                       {e.escalatedBy ? ` by ${e.escalatedBy}` : ""}
                     </span>
+                    {e.assignedTo && (
+                      <span>
+                        for{" "}
+                        <span className="text-foreground">{e.assignedTo}</span>
+                      </span>
+                    )}
+                    {e.slack && (
+                      <button
+                        type="button"
+                        className="underline underline-offset-2 hover:text-foreground"
+                        onClick={() =>
+                          e.slack &&
+                          OpenSlackLink(
+                            SlackMessageLink(
+                              e.slack.channel,
+                              e.slack.ts,
+                              deepLinking,
+                            ),
+                            deepLinking,
+                          )
+                        }
+                      >
+                        escalation post
+                      </button>
+                    )}
                     {e.note && <span className="italic">“{e.note}”</span>}
                   </p>
                 </div>

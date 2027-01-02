@@ -119,6 +119,7 @@ export async function getSettingsData() {
     nephthys: {
       host: org.instance.nephthys_host?.host ?? "",
       slackChannel: org.instance.nephthys_host?.slackChannel ?? "",
+      escalationChannel: org.instance.nephthys_host?.escalationChannel ?? "",
       // Only a censored hint; the key itself never leaves the server.
       key: org.instance.nephthys_key
         ? {
@@ -191,6 +192,7 @@ export async function updateIdentity(input: {
 export async function updateNephthys(input: {
   host: string;
   slackChannel: string;
+  escalationChannel?: string;
 }) {
   const { organizationId } = await requireInstance({
     instance: ["general:write"],
@@ -201,7 +203,18 @@ export async function updateNephthys(input: {
   // another instance's instanceId and overwrite its host.
   const host = normalizeNephthysHost(input.host);
   if (!host) throw new Error("Host must be a plain public hostname");
-  const data = { host, slackChannel: String(input.slackChannel).trim() };
+  // Optional: blank turns Slack escalation posts off for this instance.
+  const escalationChannel =
+    String(input.escalationChannel ?? "")
+      .trim()
+      .toUpperCase() || null;
+  if (escalationChannel && !/^[CG][A-Z0-9]{6,}$/.test(escalationChannel))
+    throw new Error("Escalation channel must be a channel ID, like C0123ABCD");
+  const data = {
+    host,
+    slackChannel: String(input.slackChannel).trim(),
+    escalationChannel,
+  };
 
   await db
     .insert(nephthys_host)

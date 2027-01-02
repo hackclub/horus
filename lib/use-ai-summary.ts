@@ -44,6 +44,49 @@ function update(key: string, state: AiSummaryState) {
   for (const listener of entry.listeners) listener();
 }
 
+/**
+ * Reads an NDJSON answer from the AI routes, calling `onText` per chunk.
+ * Throws with the server's message on an error response or error line.
+ * `finished` is false when the stream ended without its "done" line.
+ */
+export async function readAiStream(
+  response: Response,
+  onText: (text: string) => void,
+): Promise<{ truncated: boolean; finished: boolean }> {
+  if (!response.ok || !response.body) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.message || `Request failed (${response.status})`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let truncated = false;
+  let finished = false;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let newline = buffer.indexOf("\n");
+    while (newline !== -1) {
+      const raw = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+      if (!raw) continue;
+
+      const line = JSON.parse(raw) as AiStreamLine;
+      if (line.type === "text") onText(line.text);
+      else if (line.type === "done") {
+        truncated = line.truncated;
+        finished = true;
+      } else if (line.type === "error") throw new Error(line.message);
+    }
+  }
+  return { truncated, finished };
+}
+
 async function stream(key: string, body: { slug: string; ticketId: number }) {
   const entry = entryFor(key);
   entry.controller?.abort();
@@ -62,44 +105,15 @@ async function stream(key: string, body: { slug: string; ticketId: number }) {
       signal: controller.signal,
     });
 
-    if (!response.ok || !response.body) {
-      const error = await response.json().catch(() => null);
-      throw new Error(error?.message || `Request failed (${response.status})`);
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      let newline = buffer.indexOf("\n");
-      while (newline !== -1) {
-        const raw = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf("\n");
-        if (!raw) continue;
-
-        const line = JSON.parse(raw) as AiStreamLine;
-        if (line.type === "text") {
-          text += line.text;
-          update(key, {
-            status: "streaming",
-            text,
-            truncated: false,
-            error: null,
-          });
-        } else if (line.type === "done") {
-          truncated = line.truncated;
-          finished = true;
-        } else if (line.type === "error") {
-          throw new Error(line.message);
-        }
-      }
-    }
+    ({ truncated, finished } = await readAiStream(response, (chunk) => {
+      text += chunk;
+      update(key, {
+        status: "streaming",
+        text,
+        truncated: false,
+        error: null,
+      });
+    }));
 
     // No "done" line: the server was cut off (e.g. a function time limit).
     if (!finished) truncated = true;
